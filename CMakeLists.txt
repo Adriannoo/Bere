@@ -26,7 +26,7 @@ if(NOT WIN32)
 endif()
 
 # Nucleo: regras puras, sem entrada/saida. E o que os testes exercitam.
-add_library(bere_nucleo STATIC nucleo/dinheiro.c nucleo/regras.c nucleo/livro.c)
+add_library(bere_nucleo STATIC nucleo/dinheiro.c nucleo/regras.c nucleo/livro.c nucleo/sha256.c)
 target_include_directories(bere_nucleo PUBLIC nucleo)
 target_link_libraries(bere_nucleo PUBLIC bere_opcoes)
 if(NOT MSVC)
@@ -46,3 +46,7 @@ add_test(NAME nucleo COMMAND teste_nucleo)
 add_executable(teste_livro tests/teste_livro.c)
 target_link_libraries(teste_livro PRIVATE bere_nucleo)
 add_test(NAME livro COMMAND teste_livro)
+
+add_executable(teste_sha256 tests/teste_sha256.c)
+target_link_libraries(teste_sha256 PRIVATE bere_nucleo)
+add_test(NAME sha256 COMMAND teste_sha256)

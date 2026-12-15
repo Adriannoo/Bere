@@ -72,7 +72,7 @@ seq;data_hora;operador;tipo;dados;hash_anterior;hash
 
 Tipos de evento: `ABERTURA`, `VENDA`, `ITEM`, `SANGRIA`, `FECHAMENTO`, `PRODUTO_CRIADO`, `PRODUTO_EXCLUIDO`, `INVENTARIO` (fotografia inicial, ver 5.2) e `AJUSTE` (correção feita pelo administrador).
 
-**Implementado na etapa 1** (formato `#BERE-LIVRO;v1`, ainda sem as colunas de hash, que entram na etapa 2 como `v2`):
+**Implementado na etapa 1** (formato `#BERE-LIVRO;v1`, sem hash; na etapa 2 ele passou a `v2`, ver 4.4):
 
 ```text
 #BERE-LIVRO;v1
@@ -141,12 +141,21 @@ Evolução opcional, só se quiser ir além: HMAC-SHA-256 com chave derivada de 
 
 ### 4.3 SHA-256 em C
 
-- Usar a implementação de Brad Conte (`crypto-algorithms`), distribuída em domínio público e já copiada por projetos como Redis e MicroPython. Ela fica em `src/nucleo/sha256.c`, com um comentário de origem e o aviso de licença.
-- Não escrever o SHA-256 do zero: é fácil errar, e o valor está em usar bem, não em reinventar.
+- Proposta inicial: usar a implementação de Brad Conte (`crypto-algorithms`), em domínio público.
+- **Decisão na etapa 2:** implementar direto da especificação FIPS 180-4 em `nucleo/sha256.c` (~120 linhas), sem trazer código de fora. O risco de errar é coberto pelos vetores oficiais, incluindo os limites de preenchimento (55, 56 e 64 bytes) e um milhão de caracteres entregues em pedaços de tamanhos variados, todos conferidos também com o `hashlib` do Python.
 - Testes com os vetores oficiais do NIST (FIPS 180-4), por exemplo:
   `SHA-256("abc") = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`.
 
-### 4.4 Testes do livro
+### 4.4 Implementado na etapa 2
+
+- Formato `#BERE-LIVRO;v2`: cada linha termina em `;h=<64 hex>`. Guardar só o hash da própria linha basta, porque o da anterior está na linha de cima. Isso economiza 64 caracteres por linha em relação à proposta com `hash_anterior`.
+- Regra de sequência: o `seq` precisa ser **maior** que o da linha anterior. Remoção e inserção são pegas pelo hash.
+- Ao abrir, o sistema audita a corrente e avisa se houver problema, mas continua funcionando: as próximas linhas se encadeiam à última linha legível.
+- Um livro `v1` é convertido ao abrir (o original fica em `livro.csv.v1.bak`).
+- Código de conferência: os 8 primeiros caracteres do hash da linha `FECHAMENTO`, mostrados ao fechar o caixa.
+- A auditoria também refaz o caixa (abertura + dinheiro − sangrias) e compara com o `esperado` de cada fechamento.
+
+### 4.5 Testes do livro
 
 - Gravar 5 eventos, auditar → OK.
 - Mudar um dígito da linha 2 → a auditoria aponta a linha 2.

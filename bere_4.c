@@ -5,6 +5,7 @@
 #include "plataforma.h"
 #include "dinheiro.h"
 #include "regras.h"
+#include "livro.h"
 #include <stdbool.h>
 #include <string.h>
 #include <ctype.h>
@@ -15,6 +16,7 @@
 #define ARQUIVO_CLIENTES "dados/clientes.dat"
 #define ARQUIVO_CATEGORIAS "dados/categorias.dat"
 #define ARQUIVO_PRODUTOS "dados/produtos.dat"
+#define ARQUIVO_LIVRO "dados/livro.csv"
 #define MAX_ITENS_CARRINHO 100
 
 // Cabecalho do arquivo de produtos a partir da versao com valores em centavos.
@@ -242,9 +244,210 @@ static const char *reais(Centavos valor) {
     return formatarCentavos(valor, buffer, TAMANHO_TEXTO_CENTAVOS);
 }
 
+// =============================================================================
+// LIVRO-CAIXA (dados/livro.csv): gravacao e leitura do arquivo de eventos
+// O formato e as contas ficam em nucleo/livro.c; aqui ficam so os arquivos.
+// =============================================================================
+
+static int64_t proximoSeqLivro = 1; // seq global: nunca volta a 1, nem no fechamento
+
+// Login do operador como aparece no livro. Logins antigos com espaco ou ';'
+// nao cabem no formato, entao viram "usuario_<codigo>".
+static void operadorAtual(char *destino, size_t tamanho) {
+    if (usuarioLogado.login[0] == '\0') snprintf(destino, tamanho, "sistema");
+    else if (textoSeguroParaLivro(usuarioLogado.login)) snprintf(destino, tamanho, "%s", usuarioLogado.login);
+    else snprintf(destino, tamanho, "usuario_%d", usuarioLogado.codigo);
+}
+
+// Grava os eventos no fim do livro, todos de uma vez, e forca a ida ao disco.
+// Preenche seq, data e operador. So avanca o seq se tudo foi gravado.
+static bool gravarNoLivro(EventoLivro eventos[], int quantidade) {
+    char dataHora[LIVRO_TAM_DATA], operador[LIVRO_TAM_OPERADOR];
+    if (!dataHoraAtualISO(dataHora, sizeof dataHora)) return false;
+    operadorAtual(operador, sizeof operador);
+
+    size_t capacidade = (size_t)quantidade * (LIVRO_TAM_LINHA + 1);
+    char *texto = malloc(capacidade);
+    if (!texto) return false;
+    size_t usado = 0;
+    for (int i = 0; i < quantidade; i++) {
+        eventos[i].seq = proximoSeqLivro + i;
+        memcpy(eventos[i].dataHora, dataHora, sizeof dataHora);
+        memcpy(eventos[i].operador, operador, sizeof operador);
+        if (!formatarLinhaLivro(&eventos[i], texto + usado, LIVRO_TAM_LINHA)) { free(texto); return false; }
+        usado += strlen(texto + usado);
+        texto[usado++] = '\n';
+    }
+
+    FILE *arquivo = fopen(ARQUIVO_LIVRO, "ab"); // binario: '\n' fica '\n' tambem no Windows
+    bool gravado = arquivo != NULL
+                   && fwrite(texto, 1, usado, arquivo) == usado
+                   && sincronizarArquivo(arquivo);
+    if (arquivo && fclose(arquivo) != 0) gravado = false;
+    free(texto);
+
+    if (gravado) proximoSeqLivro += quantidade;
+    else perror("Erro ao gravar no livro-caixa");
+    return gravado;
+}
+
+static bool gravarEventoNoLivro(EventoLivro evento) {
+    return gravarNoLivro(&evento, 1);
+}
+
+// Abre o livro ao iniciar: cria o arquivo na primeira vez (com o inventario dos
+// produtos que ja existem) ou descobre o proximo seq a partir das linhas gravadas.
+static bool prepararLivro(void) {
+    FILE *arquivo = fopen(ARQUIVO_LIVRO, "rb");
+    if (arquivo == NULL) {
+        arquivo = fopen(ARQUIVO_LIVRO, "wb");
+        if (!arquivo || fputs(LIVRO_CABECALHO "\n", arquivo) == EOF || !sincronizarArquivo(arquivo)) {
+            perror("Erro ao criar o livro-caixa");
+            if (arquivo) fclose(arquivo);
+            return false;
+        }
+        fclose(arquivo);
+        // Ponto de partida: o estoque de cada produto cadastrado antes do livro existir
+        for (NodeProduto *p = listaProdutos; p; p = p->proximo) {
+            EventoLivro inventario = novoEvento(EVENTO_INVENTARIO);
+            adicionarCampo(&inventario, "produto", p->dados.codigo);
+            adicionarCampo(&inventario, "estoque", p->dados.estoque);
+            if (!gravarEventoNoLivro(inventario)) return false;
+        }
+        return true;
+    }
+
+    char linha[LIVRO_TAM_LINHA + 2];
+    int numeroLinha = 0, invalidas = 0;
+    bool primeira = true, terminaComQuebra = true;
+    while (fgets(linha, sizeof linha, arquivo)) {
+        size_t tamanho = strlen(linha);
+        bool linhaCompleta = tamanho > 0 && linha[tamanho - 1] == '\n';
+        terminaComQuebra = linhaCompleta;
+        if (!linhaCompleta && !feof(arquivo)) { // linha maior que o limite: descarta o resto
+            int c;
+            while ((c = fgetc(arquivo)) != '\n' && c != EOF) {}
+            terminaComQuebra = (c == '\n');
+        }
+        numeroLinha++;
+        if (primeira) {
+            primeira = false;
+            if (strncmp(linha, LIVRO_CABECALHO, strlen(LIVRO_CABECALHO)) != 0) {
+                fprintf(stderr, "O arquivo %s nao e um livro-caixa reconhecido.\n", ARQUIVO_LIVRO);
+                fclose(arquivo);
+                return false;
+            }
+            continue;
+        }
+        EventoLivro evento;
+        if (lerLinhaLivro(linha, &evento)) {
+            if (evento.seq >= proximoSeqLivro) proximoSeqLivro = evento.seq + 1;
+        } else {
+            invalidas++;
+        }
+    }
+    fclose(arquivo);
+
+    if (invalidas > 0) {
+        printf("Aviso: %d linha(s) do livro-caixa nao puderam ser lidas.\n", invalidas);
+    }
+    if (!terminaComQuebra && numeroLinha > 0) {
+        // Gravacao interrompida no meio de uma linha: comeca a proxima numa linha nova
+        arquivo = fopen(ARQUIVO_LIVRO, "ab");
+        if (!arquivo || fputc('\n', arquivo) == EOF || !sincronizarArquivo(arquivo)) {
+            perror("Erro ao reparar o fim do livro-caixa");
+            if (arquivo) fclose(arquivo);
+            return false;
+        }
+        fclose(arquivo);
+    }
+    return true;
+}
+
+// Le uma data AAAA-MM-DD do teclado; vazio usa a data de hoje
+static bool lerDataDigitada(const char *rotulo, char data[11]) {
+    char linha[32], hoje[LIVRO_TAM_DATA];
+    printf("%s (AAAA-MM-DD, Enter para hoje): ", rotulo);
+    if (!fgets(linha, sizeof linha, stdin)) return false;
+    if (strchr(linha, '\n') == NULL) { descartarEntrada(); return false; }
+    linha[strcspn(linha, "\r\n")] = '\0';
+    if (linha[0] == '\0') {
+        if (!dataHoraAtualISO(hoje, sizeof hoje)) return false;
+        memcpy(data, hoje, 10);
+        data[10] = '\0';
+        return true;
+    }
+    if (!validarDataISO(linha)) return false;
+    memcpy(data, linha, 11);
+    return true;
+}
+
+static const char *nomeDoProduto(int codigo) {
+    for (NodeProduto *p = listaProdutos; p; p = p->proximo) {
+        if (p->dados.codigo == codigo) return p->dados.nomeProduto;
+    }
+    return "(produto excluido)";
+}
+
+static void exibirVendasPorPeriodo(void) {
+    static ResumoPeriodo resumo; // ~6 KB: fora da pilha
+    char inicio[11], fim[11];
+
+    limparTela();
+    exibirCabecalho("VENDAS POR PERIODO (LIVRO-CAIXA)");
+    if (!lerDataDigitada("Data inicial", inicio) || !lerDataDigitada("Data final", fim)
+        || !iniciarResumo(&resumo, inicio, fim)) {
+        printf(">> ERRO: Periodo invalido.\n");
+        pausarTela();
+        return;
+    }
+
+    FILE *arquivo = fopen(ARQUIVO_LIVRO, "rb");
+    if (!arquivo) {
+        printf(">> ERRO: Livro-caixa nao encontrado.\n");
+        pausarTela();
+        return;
+    }
+    char linha[LIVRO_TAM_LINHA + 2];
+    int invalidas = 0;
+    while (fgets(linha, sizeof linha, arquivo)) {
+        if (linha[0] == '#' || linha[0] == '\n') continue; // cabecalho e linha vazia
+        EventoLivro evento;
+        if (lerLinhaLivro(linha, &evento)) acumularNoResumo(&resumo, &evento);
+        else invalidas++;
+    }
+    fclose(arquivo);
+    ordenarProdutosMaisVendidos(&resumo);
+
+    limparTela();
+    exibirCabecalho("VENDAS POR PERIODO (LIVRO-CAIXA)");
+    exibirLinha("Periodo: %s a %s", resumo.inicio, resumo.fim);
+    exibirLinha("Quantidade de vendas: %d", resumo.vendas);
+    exibirSeparador();
+    exibirValor("Faturamento", resumo.total);
+    exibirValor("Recebido em dinheiro", resumo.dinheiro);
+    exibirValor("Recebido em cartao", resumo.cartao);
+    exibirValor("Ticket medio", resumo.vendas > 0 ? resumo.total / resumo.vendas : 0);
+    exibirValor("Sangrias", resumo.sangrias);
+    exibirSeparador();
+    exibirLinha("MAIS VENDIDOS");
+    exibirLinha("%-4s | %-40s | %5s | %15s", "COD", "PRODUTO", "QTD", "VALOR R$");
+    if (resumo.quantidadeProdutos == 0) exibirLinha("Nenhuma venda no periodo.");
+    for (int i = 0; i < resumo.quantidadeProdutos && i < 5; i++) {
+        const VendaPorProduto *item = &resumo.produtos[i];
+        exibirLinha("%-4d | %-40.40s | %5lld | %15s", item->codigoProduto,
+                    nomeDoProduto(item->codigoProduto), (long long)item->quantidade, reais(item->valor));
+    }
+    exibirSeparador();
+    if (invalidas > 0) printf("Aviso: %d linha(s) do livro nao puderam ser lidas.\n", invalidas);
+    if (resumo.produtosDescartados) printf("Aviso: mais de %d produtos distintos; ranking parcial.\n", RESUMO_MAX_PRODUTOS);
+    pausarTela();
+}
+
 int main(void) {
     if (!prepararPastaDados()) return 1;
     carregarTudo();     // Carrega todos os dados dos arquivos ao iniciar
+    if (!prepararLivro()) return 1; // Sem livro-caixa nao ha como registrar vendas
 
     // Na primeira execucao (sem usuarios), o administrador inicial define a propria senha
     if (listaUsuarios == NULL) {
@@ -437,7 +640,7 @@ void menu_novaVenda(void) {
     while(true) {
         limparTela();
         exibirCabecalho("NOVA VENDA");
-        exibirLinha("Venda #%d", proximoNumeroVenda);
+        exibirLinha("Venda %d desta sessao", proximoNumeroVenda);
         exibirProdutos();
 
         exibirLinha("CARRINHO DE COMPRAS");
@@ -528,6 +731,13 @@ void menuAberturaCaixa(void) {
         printf("Digite o valor de abertura do caixa: R$ ");
     }
 
+    EventoLivro abertura = novoEvento(EVENTO_ABERTURA);
+    adicionarCampo(&abertura, "valor", valorAbertura);
+    if (!gravarEventoNoLivro(abertura)) {
+        printf("\n>> ERRO: Nao foi possivel registrar a abertura no livro-caixa. Caixa continua fechado.\n");
+        return;
+    }
+
     vAbre = valorAbertura; // atribui o valor de abertura
     totalCaixa = vAbre; // total do caixa
     caixaAberto = 1; // Marca que o caixa esta aberto
@@ -577,6 +787,14 @@ void menuFechamentoCaixa(void) {
     descartarEntrada();
 
     if (tolower(confirma) == 's') { // Funcao tolower para converter a letra para minuscula
+        EventoLivro fechamento = novoEvento(EVENTO_FECHAMENTO);
+        adicionarCampo(&fechamento, "esperado", valorEsperado);
+        adicionarCampo(&fechamento, "apurado", totalCaixa);
+        adicionarCampo(&fechamento, "diferenca", diferenca);
+        if (!gravarEventoNoLivro(fechamento)) {
+            printf("\n>> ERRO: Nao foi possivel registrar o fechamento no livro-caixa. Caixa continua aberto.\n");
+            return;
+        }
         caixaAberto = 0;
 
         char logMsg[256];
@@ -603,14 +821,15 @@ void menuFechamentoCaixa(void) {
 
 void menuRelatorios(void) {
     int opcao = 0;
-    while(opcao != 5){
+    while(opcao != 6){
         limparTela();
         exibirCabecalho("RELATORIOS");
         exibirLinha("1  Vendas desta sessao");
-        exibirLinha("2  Produtos cadastrados");
-        exibirLinha("3  Clientes cadastrados");
-        exibirLinha("4  Logs do sistema");
-        exibirLinha("5  Voltar ao menu principal");
+        exibirLinha("2  Vendas por periodo (livro-caixa)");
+        exibirLinha("3  Produtos cadastrados");
+        exibirLinha("4  Clientes cadastrados");
+        exibirLinha("5  Logs do sistema");
+        exibirLinha("6  Voltar ao menu principal");
         exibirSeparador();
         printf("\n  Escolha uma opcao: ");
 
@@ -619,10 +838,11 @@ void menuRelatorios(void) {
 
         switch(opcao){
             case 1: exibirRelatorioVendas(); break; // Relatorios de venda
-            case 2: limparTela(); exibirProdutos(); pausarTela(); break; // Lista de produtos
-            case 3: limparTela(); exibirClientes(); pausarTela(); break; // Lista de clientes
-            case 4: exibirLogs(); break; // Logs
-            case 5: break;
+            case 2: exibirVendasPorPeriodo(); break; // Historico gravado no livro-caixa
+            case 3: limparTela(); exibirProdutos(); pausarTela(); break; // Lista de produtos
+            case 4: limparTela(); exibirClientes(); pausarTela(); break; // Lista de clientes
+            case 5: exibirLogs(); break; // Logs
+            case 6: break;
             default: printf("Opcao invalida!\n"); pausarTela();
         }
     }
@@ -730,6 +950,16 @@ void cadastrarProduto(void) {
     scanf("%d", &novo->dados.estoqueMinimo);
     descartarEntrada(); // Limpa o buffer
 
+    EventoLivro criado = novoEvento(EVENTO_PRODUTO_CRIADO);
+    adicionarCampo(&criado, "produto", novo->dados.codigo);
+    adicionarCampo(&criado, "estoque", novo->dados.estoque);
+    adicionarCampo(&criado, "preco", novo->dados.precoVenda);
+    if (!gravarEventoNoLivro(criado)) {
+        printf("\n>> ERRO: Nao foi possivel registrar o produto no livro-caixa. Cadastro cancelado.\n");
+        free(novo);
+        return;
+    }
+
     novo->proximo = listaProdutos; // Insere o novo produto no inicio da lista
     listaProdutos = novo; // A lista de produtos agora aponta para o novo produto
 
@@ -776,9 +1006,13 @@ void cadastrarUsuario(void) {
     fgets(novo->dados.nome, 100, stdin);
     novo->dados.nome[strcspn(novo->dados.nome, "\n")] = 0; // Remove o \n do final e guarda os dados
 
-    printf("Login de Acesso: ");
-    fgets(novo->dados.login, 50, stdin);
-    novo->dados.login[strcspn(novo->dados.login, "\n")] = 0; // Remove o \n do final e guarda os dados
+    while (true) { // O login identifica o operador no livro-caixa: sem espacos, ';' ou '='
+        printf("Login de Acesso: ");
+        if (!fgets(novo->dados.login, 50, stdin)) { free(novo); return; }
+        novo->dados.login[strcspn(novo->dados.login, "\n")] = 0; // Remove o \n do final e guarda os dados
+        if (textoSeguroParaLivro(novo->dados.login)) break;
+        printf(">> Login invalido! Use letras e numeros, sem espacos, ';' ou '='.\n");
+    }
 
     printf("  Senha: ");
     fgets(novo->dados.senha, 50, stdin);
@@ -899,6 +1133,13 @@ void excluirProduto(void) {
     descartarEntrada();
 
     if (tolower(confirma) == 's') {
+        EventoLivro excluido = novoEvento(EVENTO_PRODUTO_EXCLUIDO);
+        adicionarCampo(&excluido, "produto", atual->dados.codigo);
+        adicionarCampo(&excluido, "estoque", atual->dados.estoque);
+        if (!gravarEventoNoLivro(excluido)) {
+            printf("\n>> ERRO: Nao foi possivel registrar a exclusao no livro-caixa. Produto mantido.\n");
+            return;
+        }
         if (anterior == NULL) { // Se for o primeiro produto
             listaProdutos = atual->proximo; // Vai para o proximo
         } else {
@@ -1106,11 +1347,32 @@ void menu_pagamento(Centavos valorAPagar, ItemVenda carrinho[], int numItens) {
         }
     }
 
+    // Registra a venda no livro ANTES de mexer no estoque (write-ahead):
+    // se o programa cair depois daqui, o livro continua dizendo a verdade.
+    static EventoLivro eventos[1 + MAX_ITENS_CARRINHO];
+    eventos[0] = novoEvento(EVENTO_VENDA);
+    adicionarCampo(&eventos[0], "dinheiro", pagamento.pagoDinheiro);
+    adicionarCampo(&eventos[0], "cartao", pagamento.pagoCartao);
+    adicionarCampo(&eventos[0], "total", valorAPagar);
+    adicionarCampo(&eventos[0], "itens", numItens);
+    for (int i = 0; i < numItens; i++) {
+        eventos[i + 1] = novoEvento(EVENTO_ITEM);
+        adicionarCampo(&eventos[i + 1], "venda", proximoSeqLivro); // seq que a linha VENDA vai receber
+        adicionarCampo(&eventos[i + 1], "produto", carrinho[i].codigoProduto);
+        adicionarCampo(&eventos[i + 1], "qtd", carrinho[i].quantidade);
+        adicionarCampo(&eventos[i + 1], "unit", carrinho[i].precoUnitario);
+    }
+    if (!gravarNoLivro(eventos, 1 + numItens)) {
+        totalCaixa -= pagamento.pagoDinheiro; // desfaz a entrada de dinheiro desta venda
+        printf("\n>> ERRO: Nao foi possivel registrar a venda no livro-caixa. Venda cancelada.\n");
+        return;
+    }
+
     // Finalizacao da venda e recibo
     limparTela();
     exibirSeparador();
     exibirCabecalho("VENDA FINALIZADA");
-    exibirLinha("Recibo #%d | Venda concluida com sucesso", proximoNumeroVenda);
+    exibirLinha("Recibo #%lld | Venda concluida com sucesso", (long long)eventos[0].seq);
     exibirSeparador();
 
     switch (formaDoPagamento(&pagamento)) {
@@ -1588,6 +1850,14 @@ void retiradaCaixa(void) { // Funcao Sangria
     if (!sangriaPermitida(totalCaixa, valorRetirada, SALDO_MINIMO)) { // O caixa nao pode ficar abaixo do minimo
         printf(">> ERRO: Saldo insuficiente! A retirada deixaria o caixa abaixo do minimo de R$ %s\n", reais(SALDO_MINIMO));
         printf("Saldo atual: R$ %s | Saldo minimo apos retirada: R$ %s\n", reais(totalCaixa), reais(SALDO_MINIMO));
+        return;
+    }
+
+    EventoLivro sangria = novoEvento(EVENTO_SANGRIA);
+    adicionarCampo(&sangria, "valor", valorRetirada);
+    adicionarCampo(&sangria, "saldo", totalCaixa - valorRetirada);
+    if (!gravarEventoNoLivro(sangria)) {
+        printf(">> ERRO: Nao foi possivel registrar a retirada no livro-caixa. Nada foi retirado.\n");
         return;
     }
 

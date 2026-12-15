@@ -72,6 +72,20 @@ seq;data_hora;operador;tipo;dados;hash_anterior;hash
 
 Tipos de evento: `ABERTURA`, `VENDA`, `ITEM`, `SANGRIA`, `FECHAMENTO`, `PRODUTO_CRIADO`, `PRODUTO_EXCLUIDO`, `INVENTARIO` (fotografia inicial, ver 5.2) e `AJUSTE` (correção feita pelo administrador).
 
+**Implementado na etapa 1** (formato `#BERE-LIVRO;v1`, ainda sem as colunas de hash, que entram na etapa 2 como `v2`):
+
+```text
+#BERE-LIVRO;v1
+1;2026-12-15T08:00:00;admin;PRODUTO_CRIADO;produto=1;estoque=10;preco=1355
+2;2026-12-15T08:02:11;admin;ABERTURA;valor=10000
+3;2026-12-15T08:17:40;maria;VENDA;dinheiro=2710;cartao=0;total=2710;itens=1
+4;2026-12-15T08:17:40;maria;ITEM;venda=3;produto=1;qtd=2;unit=1355
+5;2026-12-15T11:05:02;admin;SANGRIA;valor=6000;saldo=6710
+6;2026-12-15T18:30:00;admin;FECHAMENTO;esperado=6710;apurado=6710;diferenca=0
+```
+
+O campo `cliente` ficou de fora: a venda ainda não pede o cliente. `AJUSTE` entra na etapa 3.
+
 Regras do formato:
 
 - Data em ISO 8601 (`AAAA-MM-DDTHH:MM:SS`): ordena como texto, então filtrar por período é comparar strings.

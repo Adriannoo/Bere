@@ -5,8 +5,10 @@
 #include <stdarg.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #ifdef _WIN32
 #include <direct.h>
+#include <io.h>
 #include <windows.h>
 #else
 #include <unistd.h>
@@ -29,6 +31,23 @@ bool prepararPastaDados(void) {
     }
     perror("Nao foi possivel preparar a pasta de dados");
     return false;
+}
+
+bool sincronizarArquivo(FILE *arquivo) {
+    // fflush so entrega os dados ao sistema operacional; fsync/_commit pede a gravacao no disco
+    if (fflush(arquivo) != 0) return false;
+#ifdef _WIN32
+    return _commit(_fileno(arquivo)) == 0;
+#else
+    return fsync(fileno(arquivo)) == 0;
+#endif
+}
+
+bool dataHoraAtualISO(char *buffer, size_t tamanho) {
+    time_t agora = time(NULL);
+    struct tm *local = localtime(&agora);
+    if (local == NULL) return false;
+    return strftime(buffer, tamanho, "%Y-%m-%dT%H:%M:%S", local) > 0;
 }
 
 void limparTela(void) {

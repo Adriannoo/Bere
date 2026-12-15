@@ -17,8 +17,9 @@ O projeto aplica estruturas de dados com **listas encadeadas**, alocação dinâ
 | Vendas | Carrinho com limite de 100 entradas e conferência da quantidade acumulada por produto. |
 | Pagamentos | Dinheiro com troco, cartão demonstrativo, pagamento misto e cancelamento parcial. |
 | Caixa | Abertura, sangria com saldo mínimo de R$ 50 e fechamento com conferência de saldo. |
-| Relatórios | Resumo das vendas da sessão, listagens e consulta aos logs. |
+| Relatórios | Resumo da sessão, vendas por período com ticket médio e mais vendidos (a partir do livro-caixa), listagens e logs. |
 | Persistência | Usuários, clientes, categorias e produtos em arquivos locais; estoque atualizado após a venda. |
+| Livro-caixa | Toda abertura, venda (com itens), sangria, fechamento e cadastro ou exclusão de produto vira uma linha em `dados/livro.csv`, gravada antes de alterar o estoque e forçada ao disco. |
 
 O gerenciamento, o fechamento e as sangrias exigem perfil de administrador. A exclusão de categorias em uso e do usuário principal é bloqueada. O sistema também impede vendas com caixa fechado e a saída normal enquanto o caixa estiver aberto.
 
@@ -62,9 +63,12 @@ Bere/
 ├── plataforma.c/.h    # Terminal, formatação e preparação da pasta de dados
 ├── nucleo/
 │   ├── dinheiro.c/.h  # Centavos: leitura, formatação, preço de venda
-│   └── regras.c/.h    # Pagamento, troco, sangria, fechamento e CPF
+│   ├── regras.c/.h    # Pagamento, troco, sangria, fechamento e CPF
+│   └── livro.c/.h     # Formato do livro-caixa e resumo por período
 ├── tests/
-│   └── teste_nucleo.c # Testes das regras do núcleo
+│   ├── teste.h        # Macro CHECAR, sem framework
+│   ├── teste_nucleo.c # Testes das regras do núcleo
+│   └── teste_livro.c  # Testes do livro-caixa
 ├── CMakeLists.txt
 ├── .github/workflows/ # CI
 ├── docs/
@@ -82,7 +86,7 @@ Requisitos: Windows, terminal e GCC/MinGW-w64 disponível no `PATH`. Uma distrib
 Abra o PowerShell **na pasta `Bere`** e execute:
 
 ```powershell
-gcc -std=c11 -Wall -Wextra -Wpedantic -Inucleo bere_4.c plataforma.c nucleo/dinheiro.c nucleo/regras.c -o bere.exe -lm
+gcc -std=c11 -Wall -Wextra -Wpedantic -Inucleo bere_4.c plataforma.c nucleo/dinheiro.c nucleo/regras.c nucleo/livro.c -o bere.exe -lm
 .\bere.exe
 ```
 
@@ -109,11 +113,12 @@ A ausência inicial dos arquivos de cadastro ainda pode produzir mensagens de le
 4. Volte ao menu principal e abra o caixa com um valor fictício.
 5. Abra **Vendas**, informe o código do produto e a quantidade. Use `0` para finalizar o carrinho.
 6. Escolha dinheiro, cartão ou uma combinação dos dois. Nos campos monetários, use vírgula ou ponto, por exemplo `24,90` ou `24.90`.
-7. Confira os relatórios e faça o fechamento antes de salvar e sair.
+7. Confira os relatórios, incluindo **Vendas por período**, e faça o fechamento antes de salvar e sair.
+8. Abra `dados/livro.csv` em qualquer editor: cada operação aparece numa linha, na ordem em que aconteceu.
 
 ## Validação desta revisão
 
-A aplicação compila no Windows com GCC 16.2 (MinGW-w64), C11 e `-Wall -Wextra -Wpedantic -Werror`, sem avisos. O teste do núcleo (`ctest`) executa **69 checagens**: leitura e formatação de valores, preço de venda, conversão dos arquivos antigos, pagamentos em dinheiro, cartão e misto, troco, sangria, fechamento e CPF.
+A aplicação compila no Windows com GCC 16.2 (MinGW-w64), C11 e `-Wall -Wextra -Wpedantic -Werror`, sem avisos. O `ctest` roda dois testes: o do núcleo (**69 checagens**: leitura e formatação de valores, preço de venda, conversão dos arquivos antigos, pagamentos em dinheiro, cartão e misto, troco, sangria, fechamento e CPF) e o do livro-caixa (**88 checagens**: formato das linhas, ida e volta, linhas malformadas, validações e resumo por período).
 
 Também foi executada uma sessão completa pelo terminal (cadastro, abertura, venda com troco, sangria e fechamento sem divergência) e a conversão de um `produtos.dat` da versão anterior, que acontece uma única vez.
 
@@ -125,7 +130,9 @@ Os exemplos da interface foram executados separadamente e tiveram as bordas de 7
 
 - O projeto é uma aplicação acadêmica local. As senhas são armazenadas em texto simples nos registros binários, e o login usa credenciais demonstrativas.
 - O pagamento com cartão é uma simulação; não existe integração com operadora.
-- O resumo de vendas e o estado do caixa ficam em memória durante a sessão. Não há recuperação completa de uma sessão interrompida nem histórico estruturado de recibos.
+- O histórico de vendas fica no livro-caixa, mas o estado do caixa aberto ainda fica em memória: se o programa for fechado à força, a sessão não é retomada.
+- O livro-caixa ainda não detecta adulteração (hash encadeado é a próxima etapa) nem é usado para recalcular o estoque.
+- Se a entrada do teclado terminar (EOF, por exemplo com entrada redirecionada), os menus repetem a opção inválida indefinidamente.
 - Os arquivos binários gravam estruturas de C e não são portáveis entre compiladores e arquiteturas. Só o arquivo de produtos tem cabeçalho de versão; arquivos de produtos da versão anterior (com `float`) são convertidos para centavos automaticamente na primeira leitura.
 - Há validações de negócio, mas o tratamento de entradas inválidas e textos longos ainda pode ser melhorado.
 - Existe código condicional para Linux nas funções de plataforma. A execução desta revisão foi validada somente no Windows.

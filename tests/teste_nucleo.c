@@ -1,24 +1,11 @@
 // Testes das regras puras do nucleo (dinheiro e regras de negocio).
-// Sem framework: cada CHECAR conta uma falha e mostra a linha. O processo
-// termina com codigo 1 se algo falhou, que e o que o CTest e a CI conferem.
 
 #include <stdio.h>
 #include <string.h>
 
 #include "dinheiro.h"
 #include "regras.h"
-
-static int falhas = 0;
-static int checagens = 0;
-
-#define CHECAR(condicao)                                                    \
-    do {                                                                    \
-        checagens++;                                                        \
-        if (!(condicao)) {                                                  \
-            falhas++;                                                       \
-            fprintf(stderr, "FALHOU %s:%d: %s\n", __FILE__, __LINE__, #condicao); \
-        }                                                                   \
-    } while (0)
+#include "teste.h"
 
 static bool leValor(const char *texto, int64_t esperado) {
     int64_t lido = -1;
@@ -161,6 +148,5 @@ int main(void) {
     testarCaixa();
     testarCPF();
 
-    printf("%d checagens, %d falhas\n", checagens, falhas);
-    return falhas == 0 ? 0 : 1;
+    return FIM_DOS_TESTES();
 }

@@ -83,10 +83,14 @@ Bere/
 │   └── vendor/        # xterm.js e xterm-pty (licença MIT), sem CDN
 ├── .github/workflows/ # CI e publicação no Pages
 ├── docs/
+│   ├── adr/           # Decisões de arquitetura (8 ADRs)
+│   ├── arquitetura.md # Diagramas (Mermaid)
 │   ├── imagens/       # Exemplos reais: PNG e saída em texto
 │   └── pesquisa-funcionalidades.md
 └── dados/             # Criada automaticamente ao executar (ignorada pelo Git)
 ```
+
+A [arquitetura](docs/arquitetura.md) tem os diagramas das camadas, do caminho de uma venda e da corrente de hashes. As decisões estão registradas em [ADRs](docs/adr/README.md): centavos inteiros, núcleo puro, livro em texto, write-ahead, hash encadeado com âncora externa, SHA-256 próprio, estoque pelo livro e a versão web.
 
 Cada entidade tem sua própria lista e funções de cadastro, consulta, exclusão, salvamento e leitura. As contas de dinheiro e as regras de pagamento e caixa ficam no `nucleo/`, que não lê teclado, não imprime e não acessa arquivos: por isso podem ser testadas isoladamente.
 

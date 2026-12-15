@@ -46,11 +46,18 @@ bool sincronizarArquivo(FILE *arquivo) {
 #endif
 }
 
+bool horaLocal(time_t instante, struct tm *destino) {
+#ifdef _WIN32
+    return localtime_s(destino, &instante) == 0;
+#else
+    return localtime_r(&instante, destino) != NULL;
+#endif
+}
+
 bool dataHoraAtualISO(char *buffer, size_t tamanho) {
-    time_t agora = time(NULL);
-    struct tm *local = localtime(&agora);
-    if (local == NULL) return false;
-    return strftime(buffer, tamanho, "%Y-%m-%dT%H:%M:%S", local) > 0;
+    struct tm local;
+    if (!horaLocal(time(NULL), &local)) return false;
+    return strftime(buffer, tamanho, "%Y-%m-%dT%H:%M:%S", &local) > 0;
 }
 
 void limparTela(void) {

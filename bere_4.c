@@ -2103,19 +2103,17 @@ int obterProximoCodigoProduto(void) {
 }
 
 void registrarLog(const char *mensagem) { // Funcao de registro de logs, parametro mensagem deve ser uma string
-    time_t now; // time_t e usado para armazenar o tempo atual, biblioteca time.h
-    time(&now); // Funcao time() preenche a variavel 'now' com o tempo atual em segundos desde 1 de janeiro de 1970 (Epoch)
-    // Cria uma struct tm que converte o tempo em segundos para uma estrutura de tempo local, com campos como ano, mes, dia, hora, minuto e segundo
-    struct tm *local = localtime(&now);
-    if (local == NULL) return; // Se a conversao falhar, retorna sem fazer nada
+    // Converte o instante atual (segundos desde 1970) em data e hora local, de forma reentrante
+    struct tm local;
+    if (!horaLocal(time(NULL), &local)) return; // Se a conversao falhar, retorna sem fazer nada
 
     FILE *logFile = fopen(ARQUIVO_LOG, "a"); // Cria o arquivo log como append, para acrescentar no final
     if (logFile == NULL) return; // Se o arquivo nao puder ser aberto, retorna sem fazer nada
 
     // Formata a mensagem de log com a data e hora atual, e guarda no arquivo!
     fprintf(logFile, "[%02d/%02d/%04d %02d:%02d:%02d] %s\n",
-            local->tm_mday, local->tm_mon + 1, local->tm_year + 1900,
-            local->tm_hour, local->tm_min, local->tm_sec,
+            local.tm_mday, local.tm_mon + 1, local.tm_year + 1900,
+            local.tm_hour, local.tm_min, local.tm_sec,
             mensagem);
     fclose(logFile);
 }
@@ -2213,7 +2211,8 @@ void exibirLogs(void) {
     } else {
         char linha[256];
         while (fgets(linha, sizeof(linha), arquivo)) {
-            linha[strcspn(linha, "\n")] = '\0';
+            char *quebra = strchr(linha, '\n');
+            if (quebra) *quebra = '\0';
             exibirLinha("%s", linha);
         }
         fclose(arquivo);

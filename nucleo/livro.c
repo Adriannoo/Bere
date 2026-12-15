@@ -8,7 +8,7 @@
 
 static const char *const NOMES_TIPOS[EVENTO_QUANTIDADE_TIPOS] = {
     "ABERTURA", "VENDA", "ITEM", "SANGRIA", "FECHAMENTO",
-    "PRODUTO_CRIADO", "PRODUTO_EXCLUIDO", "INVENTARIO"
+    "PRODUTO_CRIADO", "PRODUTO_EXCLUIDO", "INVENTARIO", "AJUSTE"
 };
 
 EventoLivro novoEvento(TipoEvento tipo) {
@@ -390,4 +390,71 @@ static int compararMaisVendidos(const void *a, const void *b) {
 void ordenarProdutosMaisVendidos(ResumoPeriodo *resumo) {
     qsort(resumo->produtos, (size_t)resumo->quantidadeProdutos, sizeof resumo->produtos[0],
           compararMaisVendidos);
+}
+
+// ---- Estoque reconstruido (replay) ----
+
+bool iniciarReconstrucao(ReconstrucaoEstoque *reconstrucao, const char *ate) {
+    memset(reconstrucao, 0, sizeof *reconstrucao);
+    if (ate == NULL || ate[0] == '\0') return true;
+    if (!validarDataISO(ate)) return false;
+    memcpy(reconstrucao->ate, ate, 11);
+    return true;
+}
+
+static EstoqueNoLivro *produtoNaReconstrucao(ReconstrucaoEstoque *reconstrucao, int codigo, bool criar) {
+    for (int i = 0; i < reconstrucao->quantidade; i++) {
+        if (reconstrucao->produtos[i].codigoProduto == codigo) return &reconstrucao->produtos[i];
+    }
+    if (!criar) return NULL;
+    if (reconstrucao->quantidade == RESUMO_MAX_PRODUTOS) {
+        reconstrucao->produtosDescartados = true;
+        return NULL;
+    }
+    EstoqueNoLivro *novo = &reconstrucao->produtos[reconstrucao->quantidade++];
+    novo->codigoProduto = codigo;
+    return novo;
+}
+
+void aplicarNaReconstrucao(ReconstrucaoEstoque *reconstrucao, const EventoLivro *evento) {
+    if (reconstrucao->ate[0] != '\0' && strncmp(evento->dataHora, reconstrucao->ate, 10) > 0) return;
+
+    int64_t produto, valor;
+    if (!obterCampo(evento, "produto", &produto)) return;
+    EstoqueNoLivro *item;
+    switch (evento->tipo) {
+        case EVENTO_INVENTARIO:
+        case EVENTO_PRODUTO_CRIADO:
+            item = produtoNaReconstrucao(reconstrucao, (int)produto, true);
+            if (item && obterCampo(evento, "estoque", &valor)) {
+                item->estoque = valor;
+                item->ativo = true;
+            }
+            break;
+        case EVENTO_ITEM:
+            item = produtoNaReconstrucao(reconstrucao, (int)produto, true);
+            if (item && obterCampo(evento, "qtd", &valor)) item->estoque -= valor;
+            break;
+        case EVENTO_AJUSTE:
+            item = produtoNaReconstrucao(reconstrucao, (int)produto, true);
+            if (item && obterCampo(evento, "delta", &valor)) item->estoque += valor;
+            break;
+        case EVENTO_PRODUTO_EXCLUIDO:
+            item = produtoNaReconstrucao(reconstrucao, (int)produto, false);
+            if (item) item->ativo = false;
+            break;
+        default:
+            break;
+    }
+}
+
+bool estoqueReconstruido(const ReconstrucaoEstoque *reconstrucao, int codigo, int64_t *estoque) {
+    for (int i = 0; i < reconstrucao->quantidade; i++) {
+        const EstoqueNoLivro *item = &reconstrucao->produtos[i];
+        if (item->codigoProduto == codigo && item->ativo) {
+            *estoque = item->estoque;
+            return true;
+        }
+    }
+    return false;
 }

@@ -21,6 +21,7 @@ O projeto aplica estruturas de dados com **listas encadeadas**, alocação dinâ
 | Persistência | Usuários, clientes, categorias e produtos em arquivos locais; estoque atualizado após a venda. |
 | Livro-caixa | Toda abertura, venda (com itens), sangria, fechamento e cadastro ou exclusão de produto vira uma linha em `dados/livro.csv`, gravada antes de alterar o estoque e forçada ao disco. |
 | Auditoria | Cada linha do livro guarda o SHA-256 do seu conteúdo encadeado à linha anterior. **Relatórios → Auditar** refaz a corrente, aponta a primeira linha alterada, removida ou inserida e recalcula o caixa. No fechamento, o sistema mostra um **código de conferência** de 8 caracteres: informado depois na auditoria, ele denuncia também truncamento e recálculo da corrente. |
+| Estoque pelo livro | **Relatórios → Conferir estoque** refaz o estoque de cada produto a partir do livro (inventário inicial, cadastros, vendas e ajustes) e compara com o cadastro. Diferenças podem ser corrigidas pelo livro; uma contagem física vira um evento `AJUSTE`. Informando uma data, mostra o estoque no fim daquele dia. |
 
 O gerenciamento, o fechamento e as sangrias exigem perfil de administrador. A exclusão de categorias em uso e do usuário principal é bloqueada. O sistema também impede vendas com caixa fechado e a saída normal enquanto o caixa estiver aberto.
 
@@ -118,11 +119,12 @@ A ausência inicial dos arquivos de cadastro ainda pode produzir mensagens de le
 6. Escolha dinheiro, cartão ou uma combinação dos dois. Nos campos monetários, use vírgula ou ponto, por exemplo `24,90` ou `24.90`.
 7. Confira os relatórios, incluindo **Vendas por período**, e faça o fechamento antes de salvar e sair.
 8. Abra `dados/livro.csv` em qualquer editor: cada operação aparece numa linha, na ordem em que aconteceu.
-9. Anote o código de conferência mostrado no fechamento. Altere um valor no `livro.csv` e rode **Relatórios → Auditar livro-caixa**: a linha alterada é apontada. Apague as últimas linhas e audite informando o código: o truncamento é denunciado.
+9. Em **Conferir estoque**, informe uma contagem física para um produto e veja o `AJUSTE` aparecer no livro.
+10. Anote o código de conferência mostrado no fechamento. Altere um valor no `livro.csv` e rode **Relatórios → Auditar livro-caixa**: a linha alterada é apontada. Apague as últimas linhas e audite informando o código: o truncamento é denunciado.
 
 ## Validação desta revisão
 
-A aplicação compila no Windows com GCC 16.2 (MinGW-w64), C11 e `-Wall -Wextra -Wpedantic -Werror`, sem avisos. O `ctest` roda três testes: o do núcleo (**69 checagens**: valores, preço de venda, conversão dos arquivos antigos, pagamentos, troco, sangria, fechamento e CPF), o do livro-caixa (**164 checagens**: formato, linhas malformadas, resumo por período, corrente de hashes e auditoria contra edição, remoção, troca de ordem, truncamento e recálculo) e o do SHA-256 (**8 checagens** com os vetores oficiais do NIST, incluindo o de um milhão de caracteres).
+A aplicação compila no Windows com GCC 16.2 (MinGW-w64), C11 e `-Wall -Wextra -Wpedantic -Werror`, sem avisos. O `ctest` roda três testes: o do núcleo (**69 checagens**: valores, preço de venda, conversão dos arquivos antigos, pagamentos, troco, sangria, fechamento e CPF), o do livro-caixa (**194 checagens**: formato, linhas malformadas, resumo por período, corrente de hashes, auditoria contra edição, remoção, troca de ordem, truncamento e recálculo, e reconstrução do estoque, inclusive numa data passada) e o do SHA-256 (**8 checagens** com os vetores oficiais do NIST, incluindo o de um milhão de caracteres).
 
 Na aplicação real foram conferidos: a conversão de um livro da versão anterior, a corrente gerada validada por uma implementação independente (`hashlib` do Python), a detecção de uma venda adulterada na linha exata e a do truncamento pelo código de conferência.
 
@@ -137,7 +139,6 @@ Os exemplos da interface foram executados separadamente e tiveram as bordas de 7
 - O projeto é uma aplicação acadêmica local. As senhas são armazenadas em texto simples nos registros binários, e o login usa credenciais demonstrativas.
 - O pagamento com cartão é uma simulação; não existe integração com operadora.
 - O histórico de vendas fica no livro-caixa, mas o estado do caixa aberto ainda fica em memória: se o programa for fechado à força, a sessão não é retomada.
-- O livro-caixa ainda não é usado para recalcular o estoque (próxima etapa).
 - O hash encadeado detecta alterações, mas não as impede: quem tem acesso ao arquivo pode recalcular a corrente inteira. Isso só é denunciado com o código de conferência anotado fora do sistema. Detalhes em `docs/pesquisa-funcionalidades.md`, seção 4.2.
 - Se a entrada do teclado terminar (EOF, por exemplo com entrada redirecionada), os menus repetem a opção inválida indefinidamente.
 - Os arquivos binários gravam estruturas de C e não são portáveis entre compiladores e arquiteturas. Só o arquivo de produtos tem cabeçalho de versão; arquivos de produtos da versão anterior (com `float`) são convertidos para centavos automaticamente na primeira leitura.

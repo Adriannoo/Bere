@@ -39,6 +39,7 @@ typedef enum {
     EVENTO_PRODUTO_CRIADO,
     EVENTO_PRODUTO_EXCLUIDO,
     EVENTO_INVENTARIO,
+    EVENTO_AJUSTE,           // correcao de estoque por contagem fisica (delta)
     EVENTO_QUANTIDADE_TIPOS
 } TipoEvento;
 
@@ -163,5 +164,30 @@ void acumularNoResumo(ResumoPeriodo *resumo, const EventoLivro *evento);
 
 // Ordena os produtos do resumo do mais vendido (quantidade) para o menos vendido.
 void ordenarProdutosMaisVendidos(ResumoPeriodo *resumo);
+
+// ---- Estoque reconstruido a partir do livro (replay) ----
+//
+// INVENTARIO e PRODUTO_CRIADO definem o estoque; ITEM subtrai a quantidade vendida;
+// AJUSTE soma o delta; PRODUTO_EXCLUIDO tira o produto. O resultado e o estoque
+// que o cadastro deveria ter, ou o estoque numa data passada.
+
+typedef struct {
+    int codigoProduto;
+    int64_t estoque;
+    bool ativo;                    // false depois de PRODUTO_EXCLUIDO
+} EstoqueNoLivro;
+
+typedef struct {
+    char ate[11];                  // "AAAA-MM-DD" inclusivo, ou "" para todo o livro
+    int quantidade;
+    bool produtosDescartados;      // mais produtos distintos do que RESUMO_MAX_PRODUTOS
+    EstoqueNoLivro produtos[RESUMO_MAX_PRODUTOS];
+} ReconstrucaoEstoque;
+
+// ate: "AAAA-MM-DD" para parar no fim desse dia, ou NULL/"" para usar o livro todo.
+bool iniciarReconstrucao(ReconstrucaoEstoque *reconstrucao, const char *ate);
+void aplicarNaReconstrucao(ReconstrucaoEstoque *reconstrucao, const EventoLivro *evento);
+// Retorna false se o produto nunca apareceu no livro ou foi excluido.
+bool estoqueReconstruido(const ReconstrucaoEstoque *reconstrucao, int codigo, int64_t *estoque);
 
 #endif

@@ -2,7 +2,7 @@
 
 Sistema acadêmico de gestão de um mercado, desenvolvido em **C**, com interface de terminal. Reúne cadastros, controle de estoque, vendas e operações de caixa em uma aplicação local.
 
-O projeto aplica estruturas de dados com **listas encadeadas**, alocação dinâmica de memória e persistência em arquivos binários. A versão principal é `bere_4.c`; as versões anteriores ficam em `versoes-antigas/`.
+O projeto aplica estruturas de dados com **listas encadeadas**, alocação dinâmica de memória e persistência em arquivos binários. A versão principal é `bere_4.c`; as versões anteriores ficam no histórico do Git.
 
 ![Menu principal do Mercado Dona Bere](docs/imagens/menu.png)
 
@@ -62,8 +62,7 @@ Bere/
 ├── README.md
 ├── docs/
 │   └── imagens/       # Exemplos reais: PNG e saída em texto
-├── dados/             # Criada automaticamente ao executar
-└── versoes-antigas/   # Código histórico preservado por origem
+└── dados/             # Criada automaticamente ao executar (ignorada pelo Git)
 ```
 
 Cada entidade tem sua própria lista e funções de cadastro, consulta, exclusão, salvamento e leitura. A organização mantém a lógica acessível para estudo, sem introduzir frameworks ou camadas adicionais.

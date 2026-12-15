@@ -33,7 +33,7 @@ jobs:
       - name: Montar o site
         run: |
           mkdir -p site/vendor
-          cp web/index.html web/app.mjs build-web/bere.mjs build-web/bere.wasm site/
+          cp web/index.html web/estilo.css web/app.mjs build-web/bere.mjs build-web/bere.wasm site/
           cp web/vendor/xterm.mjs web/vendor/xterm.css web/vendor/xterm-pty.mjs web/vendor/LICENSE-*.txt site/vendor/
 
       - uses: actions/upload-pages-artifact@v3

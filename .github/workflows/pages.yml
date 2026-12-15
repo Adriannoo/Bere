@@ -8,8 +8,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -18,10 +16,12 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
-      - uses: mymindstorm/setup-emsdk@v14
+      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
         with:
           version: 7.0.5
 
@@ -32,8 +32,9 @@ jobs:
 
       - name: Montar o site
         run: |
-          mkdir -p site
-          cp web/index.html build-web/bere.mjs build-web/bere.wasm site/
+          mkdir -p site/vendor
+          cp web/index.html web/app.mjs build-web/bere.mjs build-web/bere.wasm site/
+          cp web/vendor/xterm.mjs web/vendor/xterm.css web/vendor/xterm-pty.mjs web/vendor/LICENSE-*.txt site/vendor/
 
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -42,6 +43,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write       # so este job publica
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}

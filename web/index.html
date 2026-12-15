@@ -2,10 +2,11 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mercado Dona Bere · PDV em C no navegador</title>
 <meta name="description" content="Sistema de caixa em C, compilado para WebAssembly: vendas, livro-caixa com hash encadeado, auditoria e estoque reconstruído pelo livro.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css">
+<link rel="stylesheet" href="vendor/xterm.css">
 <style>
   :root { --fundo:#0f1115; --painel:#161a21; --borda:#262c36; --texto:#d7dce4; --apagado:#8a93a2; --destaque:#5fd3d3; }
   * { box-sizing:border-box; }
@@ -60,31 +61,6 @@
   </aside>
 </main>
 
-<script type="module">
-  import { Terminal } from "https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/+esm";
-  import { openpty } from "https://cdn.jsdelivr.net/npm/xterm-pty@0.13.0/index.mjs";
-  import iniciarBere from "./bere.mjs";
-
-  const xterm = new Terminal({ cols: 80, rows: 30, cursorBlink: true,
-    fontFamily: 'ui-monospace, Consolas, "Cascadia Mono", monospace', fontSize: 14,
-    theme: { background: "#000000" } });
-  xterm.open(document.getElementById("terminal"));
-  const { master, slave } = openpty();
-  xterm.loadAddon(master);
-  xterm.focus();
-
-  const bere = await iniciarBere({ pty: slave });
-
-  document.getElementById("baixar").addEventListener("click", () => {
-    let texto;
-    try { texto = bere.FS.readFile("dados/livro.csv", { encoding: "utf8" }); }
-    catch { alert("O livro-caixa ainda não existe: entre no sistema primeiro."); return; }
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([texto], { type: "text/csv" }));
-    link.download = "livro.csv";
-    link.click();
-    URL.revokeObjectURL(link.href);
-  });
-</script>
+<script type="module" src="app.mjs"></script>
 </body>
 </html>

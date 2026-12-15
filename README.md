@@ -78,8 +78,9 @@ Bere/
 │   └── teste_sha256.c # Vetores oficiais do NIST
 ├── CMakeLists.txt
 ├── web/
-│   ├── index.html     # Página da versão web (terminal xterm.js)
-│   └── vendor/        # emscripten-pty.js (xterm-pty, licença MIT)
+│   ├── index.html     # Página da versão web
+│   ├── app.mjs        # Liga o terminal ao programa em WebAssembly
+│   └── vendor/        # xterm.js e xterm-pty (licença MIT), sem CDN
 ├── .github/workflows/ # CI e publicação no Pages
 ├── docs/
 │   ├── imagens/       # Exemplos reais: PNG e saída em texto
@@ -123,7 +124,7 @@ cmake --build build-web
 ctest --test-dir build-web --output-on-failure
 ```
 
-Para abrir localmente, copie `web/index.html`, `build-web/bere.mjs` e `build-web/bere.wasm` para uma pasta e sirva-a por HTTP (por exemplo, `python -m http.server`). Abrir o arquivo direto do disco não funciona, porque o navegador bloqueia módulos em `file://`.
+Para abrir localmente, copie `web/index.html`, `web/app.mjs`, `web/vendor/`, `build-web/bere.mjs` e `build-web/bere.wasm` para uma pasta e sirva-a por HTTP (por exemplo, `python -m http.server`). Abrir o arquivo direto do disco não funciona, porque o navegador bloqueia módulos em `file://`.
 
 O código é o mesmo da versão de terminal. A única diferença é que no navegador a espera usa `emscripten_sleep` e a saída não tem buffer. Os dados ficam na memória da aba e somem ao recarregar.
 

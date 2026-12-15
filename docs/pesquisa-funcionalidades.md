@@ -226,6 +226,7 @@ Se o replay e o cadastro discordarem, só o administrador pode escolher "corrigi
 - **Mudanças no C:** `emscripten_sleep` em `aguardarSegundos`, stdout sem buffer no navegador e silêncio para "arquivo não existe" na primeira execução (vale também no terminal). Cores e limpeza de tela já usavam ANSI fora do Windows.
 - **Dados:** MEMFS, sem dados pré-carregados. O visitante cria a senha do `admin` e segue os passos da página. Um botão baixa o `livro.csv` gerado para ser conferido fora.
 - **Tamanho:** cerca de 140 KB de `.wasm` e 66 KB de JavaScript.
+- **Cadeia de dependências:** xterm.js e xterm-pty ficam em `web/vendor/` (com as licenças), sem CDN. A página declara uma CSP que só aceita recursos do próprio site e não tem script inline. A action de terceiros (`setup-emsdk`) é fixada por commit, e a permissão de escrita do Pages fica só no job de deploy. Esses pontos foram apontados pelo SonarCloud no PR da etapa.
 - **CI:** um job compila tudo com Emscripten e roda os três testes em WebAssembly no Node. O workflow `pages.yml` publica a cada atualização da `main`.
 - **Verificado no navegador:** primeira senha, login, abertura e fechamento de caixa, código de conferência, auditoria com o código e conferência da corrente baixada usando o `crypto.subtle` do navegador.
 

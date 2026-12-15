@@ -220,6 +220,15 @@ Se o replay e o cadastro discordarem, só o administrador pode escolher "corrigi
 - Ativar o GitHub Pages no repositório é configuração da conta: fica com o dono do repositório.
 - No README e no portfólio: um botão "Testar no navegador".
 
+### 6.4 Implementado na etapa 4
+
+- **Caminho escolhido:** Emscripten 7.0.5 + Asyncify + xterm.js 6 + xterm-pty 0.13. O programa roda na thread principal; Asyncify pausa o `fgets`/`scanf` sem travar a página. A alternativa com pthreads exigiria os cabeçalhos COOP/COEP, que o GitHub Pages não envia.
+- **Mudanças no C:** `emscripten_sleep` em `aguardarSegundos`, stdout sem buffer no navegador e silêncio para "arquivo não existe" na primeira execução (vale também no terminal). Cores e limpeza de tela já usavam ANSI fora do Windows.
+- **Dados:** MEMFS, sem dados pré-carregados. O visitante cria a senha do `admin` e segue os passos da página. Um botão baixa o `livro.csv` gerado para ser conferido fora.
+- **Tamanho:** cerca de 140 KB de `.wasm` e 66 KB de JavaScript.
+- **CI:** um job compila tudo com Emscripten e roda os três testes em WebAssembly no Node. O workflow `pages.yml` publica a cada atualização da `main`.
+- **Verificado no navegador:** primeira senha, login, abertura e fechamento de caixa, código de conferência, auditoria com o código e conferência da corrente baixada usando o `crypto.subtle` do navegador.
+
 ## 7. Ordem de implementação
 
 Cada etapa é uma branch e um PR.

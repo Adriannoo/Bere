@@ -4,6 +4,8 @@ Sistema acadêmico de gestão de um mercado, desenvolvido em **C**, com interfac
 
 O projeto aplica estruturas de dados com **listas encadeadas**, alocação dinâmica de memória e persistência em arquivos binários. A versão principal é `bere_4.c`; as versões anteriores ficam no histórico do Git.
 
+**[▶ Testar no navegador](https://adriannoo.github.io/Bere/)**: o mesmo programa em C, compilado para WebAssembly, sem instalar nada.
+
 ![Menu principal do Mercado Dona Bere](docs/imagens/menu.png)
 
 ## Funcionalidades
@@ -57,7 +59,8 @@ O exemplo registra abertura de R$ 100, uma venda de R$ 49,80 e sangria de R$ 20.
 - Valores monetários em centavos inteiros (`int64_t`), sem `float`.
 - Regras de negócio puras em `nucleo/`, cobertas por testes automatizados.
 - Arquivos binários para os cadastros (produtos com cabeçalho de versão) e arquivo de texto para logs.
-- CI no GitHub Actions: Linux (GCC e Clang, com AddressSanitizer e UBSan) e Windows (MinGW-w64), avisos tratados como erro.
+- CI no GitHub Actions: Linux (GCC e Clang, com AddressSanitizer e UBSan), Windows (MinGW-w64) e WebAssembly (Emscripten, com os testes rodando no Node), avisos tratados como erro.
+- Versão web: Emscripten + Asyncify, terminal com xterm.js e xterm-pty, publicada no GitHub Pages a cada atualização da `main`.
 
 ```text
 Bere/
@@ -74,7 +77,10 @@ Bere/
 │   ├── teste_livro.c  # Testes do livro-caixa e da auditoria
 │   └── teste_sha256.c # Vetores oficiais do NIST
 ├── CMakeLists.txt
-├── .github/workflows/ # CI
+├── web/
+│   ├── index.html     # Página da versão web (terminal xterm.js)
+│   └── vendor/        # emscripten-pty.js (xterm-pty, licença MIT)
+├── .github/workflows/ # CI e publicação no Pages
 ├── docs/
 │   ├── imagens/       # Exemplos reais: PNG e saída em texto
 │   └── pesquisa-funcionalidades.md
@@ -107,7 +113,19 @@ Mantenha a pasta `Bere` como diretório de trabalho: os caminhos dos dados são 
 
 No primeiro uso, o sistema cria a pasta `dados/` e pede a senha do administrador inicial, cujo login é `admin`. A senha é definida por quem executa o programa e não fica registrada no código.
 
-A ausência inicial dos arquivos de cadastro ainda pode produzir mensagens de leitura no terminal; os arquivos são criados ao salvar os respectivos cadastros ou sair normalmente.
+## Versão web (WebAssembly)
+
+Com o [Emscripten](https://emscripten.org/) 7.0.5 instalado e ativo:
+
+```powershell
+emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-web
+ctest --test-dir build-web --output-on-failure
+```
+
+Para abrir localmente, copie `web/index.html`, `build-web/bere.mjs` e `build-web/bere.wasm` para uma pasta e sirva-a por HTTP (por exemplo, `python -m http.server`). Abrir o arquivo direto do disco não funciona, porque o navegador bloqueia módulos em `file://`.
+
+O código é o mesmo da versão de terminal. A única diferença é que no navegador a espera usa `emscripten_sleep` e a saída não tem buffer. Os dados ficam na memória da aba e somem ao recarregar.
 
 ## Fluxo para experimentar
 

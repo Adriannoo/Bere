@@ -37,6 +37,16 @@ endif()
 add_executable(bere bere_4.c plataforma.c)
 target_link_libraries(bere PRIVATE bere_nucleo)
 
+if(EMSCRIPTEN)
+    # Versao web: o mesmo programa em WebAssembly, com o terminal do navegador
+    # (xterm.js + xterm-pty). Asyncify pausa o programa no fgets/scanf sem travar a pagina.
+    set_target_properties(bere PROPERTIES SUFFIX ".mjs")
+    target_link_options(bere PRIVATE
+        -sASYNCIFY -sFORCE_FILESYSTEM -sALLOW_MEMORY_GROWTH -sENVIRONMENT=web
+        -sEXPORTED_RUNTIME_METHODS=FS
+        "--js-library=${CMAKE_SOURCE_DIR}/web/vendor/emscripten-pty.js")
+endif()
+
 # Testes
 enable_testing()
 add_executable(teste_nucleo tests/teste_nucleo.c)

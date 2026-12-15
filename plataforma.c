@@ -6,6 +6,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #ifdef _WIN32
 #include <direct.h>
 #include <io.h>
@@ -75,7 +78,9 @@ void pausarTela(void) {
 }
 
 void aguardarSegundos(unsigned int segundos) {
-#ifdef _WIN32
+#if defined(__EMSCRIPTEN__)
+    emscripten_sleep(segundos * 1000); // devolve o controle ao navegador (Asyncify)
+#elif defined(_WIN32)
     Sleep(segundos * 1000);
 #else
     sleep(segundos);

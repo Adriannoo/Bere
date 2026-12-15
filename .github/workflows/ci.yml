@@ -58,3 +58,22 @@ jobs:
 
       - name: Testar
         run: ctest --test-dir build --output-on-failure
+
+  web:
+    name: Web (WebAssembly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.5
+
+      - name: Configurar
+        run: emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release -DBERE_WERROR=ON
+
+      - name: Compilar
+        run: cmake --build build-web
+
+      - name: Testar (os mesmos testes, em WebAssembly no Node)
+        run: ctest --test-dir build-web --output-on-failure

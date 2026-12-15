@@ -243,7 +243,7 @@ Cada etapa é uma branch e um PR.
 | 4 | Build web, demo e deploy no Pages | 0 (melhor depois de 1–3) | 2 dias |
 | 5 | Documentação: diagrama do fluxo e ADRs das decisões | todas | 0,5 dia |
 
-Decisões que merecem ADR curto em `docs/adr/`:
+**Etapa 5 concluída:** os ADRs estão em [`docs/adr/`](adr/README.md) (8, incluindo núcleo puro, SHA-256 próprio e estoque pelo livro) e os diagramas em [`docs/arquitetura.md`](arquitetura.md). Lista original:
 
 - centavos em vez de `float`;
 - texto em vez de binário no livro;

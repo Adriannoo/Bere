@@ -56,3 +56,6 @@ dados/
 
 # Configuracoes de IDE
 .idea/
+
+# Saida de compilacao do CMake
+build/

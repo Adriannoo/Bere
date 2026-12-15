@@ -49,33 +49,50 @@ O exemplo registra abertura de R$ 100, uma venda de R$ 49,80 e sangria de R$ 20.
 ## Tecnologias e organização
 
 - C11 e biblioteca padrão de C.
-- GCC para compilação.
+- GCC ou Clang, com CMake e CTest.
 - Listas encadeadas e gerenciamento manual de memória.
-- Arquivos binários para os cadastros e arquivo de texto para logs.
-- Funções de plataforma separadas da lógica principal.
+- Valores monetários em centavos inteiros (`int64_t`), sem `float`.
+- Regras de negócio puras em `nucleo/`, cobertas por testes automatizados.
+- Arquivos binários para os cadastros (produtos com cabeçalho de versão) e arquivo de texto para logs.
+- CI no GitHub Actions: Linux (GCC e Clang, com AddressSanitizer e UBSan) e Windows (MinGW-w64), avisos tratados como erro.
 
 ```text
 Bere/
 ├── bere_4.c           # Menus, cadastros, vendas, caixa e persistência
-├── plataforma.c       # Terminal, formatação e preparação da pasta de dados
-├── plataforma.h       # Declarações das funções de plataforma
-├── README.md
+├── plataforma.c/.h    # Terminal, formatação e preparação da pasta de dados
+├── nucleo/
+│   ├── dinheiro.c/.h  # Centavos: leitura, formatação, preço de venda
+│   └── regras.c/.h    # Pagamento, troco, sangria, fechamento e CPF
+├── tests/
+│   └── teste_nucleo.c # Testes das regras do núcleo
+├── CMakeLists.txt
+├── .github/workflows/ # CI
 ├── docs/
-│   └── imagens/       # Exemplos reais: PNG e saída em texto
+│   ├── imagens/       # Exemplos reais: PNG e saída em texto
+│   └── pesquisa-funcionalidades.md
 └── dados/             # Criada automaticamente ao executar (ignorada pelo Git)
 ```
 
-Cada entidade tem sua própria lista e funções de cadastro, consulta, exclusão, salvamento e leitura. A organização mantém a lógica acessível para estudo, sem introduzir frameworks ou camadas adicionais.
+Cada entidade tem sua própria lista e funções de cadastro, consulta, exclusão, salvamento e leitura. As contas de dinheiro e as regras de pagamento e caixa ficam no `nucleo/`, que não lê teclado, não imprime e não acessa arquivos: por isso podem ser testadas isoladamente.
 
 ## Compilar e executar no Windows
 
-Requisitos: Windows, terminal e GCC/MinGW-w64 disponível no `PATH`. Uma distribuição portátil é o [WinLibs](https://winlibs.com/). Não há dependências gerenciadas por pacote.
+Requisitos: Windows, terminal e GCC/MinGW-w64 disponível no `PATH`. Uma distribuição portátil é o [WinLibs](https://winlibs.com/), que já inclui CMake e Ninja. Não há dependências gerenciadas por pacote.
 
 Abra o PowerShell **na pasta `Bere`** e execute:
 
 ```powershell
-gcc -std=c11 -Wall -Wextra -Wpedantic bere_4.c plataforma.c -o bere.exe -lm
+gcc -std=c11 -Wall -Wextra -Wpedantic -Inucleo bere_4.c plataforma.c nucleo/dinheiro.c nucleo/regras.c -o bere.exe -lm
 .\bere.exe
+```
+
+Com CMake, compilando e rodando os testes:
+
+```powershell
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build --output-on-failure
+.\build\bere.exe
 ```
 
 Mantenha a pasta `Bere` como diretório de trabalho: os caminhos dos dados são relativos a ela.
@@ -91,12 +108,16 @@ A ausência inicial dos arquivos de cadastro ainda pode produzir mensagens de le
 3. Cadastre um produto nessa categoria, informando preço de compra, margem e estoque.
 4. Volte ao menu principal e abra o caixa com um valor fictício.
 5. Abra **Vendas**, informe o código do produto e a quantidade. Use `0` para finalizar o carrinho.
-6. Escolha dinheiro, cartão ou uma combinação dos dois. Nos campos monetários, use ponto decimal, por exemplo `24.90`.
+6. Escolha dinheiro, cartão ou uma combinação dos dois. Nos campos monetários, use vírgula ou ponto, por exemplo `24,90` ou `24.90`.
 7. Confira os relatórios e faça o fechamento antes de salvar e sair.
 
 ## Validação desta revisão
 
-A aplicação compilou no Windows com GCC 14.3.0, C11 e os avisos `-Wall -Wextra -Wpedantic`, sem avisos. Foram executadas **29 verificações funcionais em ambiente isolado**, todas aprovadas, cobrindo cadastros, login, permissões, persistência, exclusões, CPF, pagamentos, estoque, sangrias e fechamento.
+A aplicação compila no Windows com GCC 16.2 (MinGW-w64), C11 e `-Wall -Wextra -Wpedantic -Werror`, sem avisos. O teste do núcleo (`ctest`) executa **69 checagens**: leitura e formatação de valores, preço de venda, conversão dos arquivos antigos, pagamentos em dinheiro, cartão e misto, troco, sangria, fechamento e CPF.
+
+Também foi executada uma sessão completa pelo terminal (cadastro, abertura, venda com troco, sangria e fechamento sem divergência) e a conversão de um `produtos.dat` da versão anterior, que acontece uma única vez.
+
+Uma revisão anterior registrou 29 verificações funcionais manuais em ambiente isolado, cobrindo cadastros, login, permissões, persistência e exclusões.
 
 Os exemplos da interface foram executados separadamente e tiveram as bordas de 78 colunas conferidas. Essas verificações não representam cobertura completa de todas as entradas possíveis.
 
@@ -104,8 +125,7 @@ Os exemplos da interface foram executados separadamente e tiveram as bordas de 7
 
 - O projeto é uma aplicação acadêmica local. As senhas são armazenadas em texto simples nos registros binários, e o login usa credenciais demonstrativas.
 - O pagamento com cartão é uma simulação; não existe integração com operadora.
-- Os valores monetários usam `float`, sujeitos a arredondamento.
 - O resumo de vendas e o estado do caixa ficam em memória durante a sessão. Não há recuperação completa de uma sessão interrompida nem histórico estruturado de recibos.
-- Os arquivos binários gravam estruturas de C e não possuem formato portável ou versionado.
+- Os arquivos binários gravam estruturas de C e não são portáveis entre compiladores e arquiteturas. Só o arquivo de produtos tem cabeçalho de versão; arquivos de produtos da versão anterior (com `float`) são convertidos para centavos automaticamente na primeira leitura.
 - Há validações de negócio, mas o tratamento de entradas inválidas e textos longos ainda pode ser melhorado.
 - Existe código condicional para Linux nas funções de plataforma. A execução desta revisão foi validada somente no Windows.

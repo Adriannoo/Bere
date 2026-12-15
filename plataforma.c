@@ -12,6 +12,10 @@
 #include <unistd.h>
 #endif
 
+#if !defined(S_ISDIR) && defined(_S_IFDIR)
+#define S_ISDIR(modo) (((modo) & _S_IFMT) == _S_IFDIR)
+#endif
+
 bool prepararPastaDados(void) {
 #ifdef _WIN32
     int resultado = _mkdir("dados");
@@ -21,7 +25,7 @@ bool prepararPastaDados(void) {
     if (resultado == 0) return true;
     if (errno == EEXIST) {
         struct stat pasta;
-        if (stat("dados", &pasta) == 0 && (pasta.st_mode & S_IFDIR)) return true;
+        if (stat("dados", &pasta) == 0 && S_ISDIR(pasta.st_mode)) return true;
     }
     perror("Nao foi possivel preparar a pasta de dados");
     return false;
@@ -99,6 +103,7 @@ void exibirCabecalho(const char *titulo) {
     exibirSeparador();
 }
 
-void exibirValor(const char *rotulo, float valor) {
-    exibirLinha("%-49.49s R$ %20.2f", rotulo, valor);
+void exibirValor(const char *rotulo, Centavos valor) {
+    char texto[TAMANHO_TEXTO_CENTAVOS];
+    exibirLinha("%-49.49s R$ %20s", rotulo, formatarCentavos(valor, texto, sizeof texto));
 }

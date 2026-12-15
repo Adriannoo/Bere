@@ -1,8 +1,10 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <time.h>
-#include <math.h>
 #include "plataforma.h"
+#include "dinheiro.h"
+#include "regras.h"
 #include <stdbool.h>
 #include <string.h>
 #include <ctype.h>
@@ -14,6 +16,11 @@
 #define ARQUIVO_CATEGORIAS "dados/categorias.dat"
 #define ARQUIVO_PRODUTOS "dados/produtos.dat"
 #define MAX_ITENS_CARRINHO 100
+
+// Cabecalho do arquivo de produtos a partir da versao com valores em centavos.
+// Arquivos sem este cabecalho sao da versao antiga (float) e sao convertidos na leitura.
+#define ASSINATURA_PRODUTOS "BERE"
+#define VERSAO_PRODUTOS 2u
 
 // =============================================================================
 // ESTRUTURAS DE DADOS (AGORA COM LISTAS LIGADAS)
@@ -76,12 +83,24 @@ typedef struct {
     int codigo;
     char nomeProduto[100];
     int codigoCategoria; // Referencia a categoria pelo código
+    Centavos precoCompra;
+    int64_t margem;      // Margem de lucro em centesimos de ponto percentual (35,5% = 3550)
+    Centavos precoVenda;
+    int estoque;
+    int estoqueMinimo;
+} Produto;
+
+// Formato gravado pela versao antiga (valores em float), usado so para migrar o arquivo
+typedef struct {
+    int codigo;
+    char nomeProduto[100];
+    int codigoCategoria;
     float precoCompra;
     float percentual;
     float precoVenda;
     int estoque;
     int estoqueMinimo;
-} Produto;
+} ProdutoLegado;
 
 // Nó da lista de Produtos
 typedef struct NodeProduto {
@@ -93,9 +112,9 @@ typedef struct NodeProduto {
 typedef struct {
     int codigoProduto;
     char descricao[100];
-    float precoUnitario;
+    Centavos precoUnitario;
     int quantidade;
-    float subtotal;
+    Centavos subtotal;
 } ItemVenda;
 
 // =============================================================================
@@ -110,14 +129,15 @@ NodeProduto *listaProdutos = NULL;
 
 Usuario usuarioLogado; // Variável global para o usuário logado
 
-const float SALDO_MINIMO = 50.0f;
-float totalCaixa = 0;
-float totalVendas = 0;
-float totalSangrias = 0;
+// Todos os valores em centavos (ver nucleo/dinheiro.h)
+const Centavos SALDO_MINIMO = 5000; // R$ 50,00
+Centavos totalCaixa = 0;
+Centavos totalVendas = 0;
+Centavos totalSangrias = 0;
 int caixaAberto = 0;
 int proximoNumeroVenda = 1;
-float vAbre = 0;
-float totalDinheiroF = 0, totalCartaoF = 0;
+Centavos vAbre = 0;
+Centavos totalDinheiroF = 0, totalCartaoF = 0;
 
 // Contadores para o tipo de venda
 int numVendasDinheiro = 0;
@@ -136,7 +156,7 @@ void menuVendas(void);
 void menuAberturaCaixa(void);
 void menuFechamentoCaixa(void);
 void menuRelatorios(void);
-void menu_pagamento(float valorAPagar, ItemVenda carrinho[], int numItens);
+void menu_pagamento(Centavos valorAPagar, ItemVenda carrinho[], int numItens);
 void menu_novaVenda(void);
 
 // Funções de Cadastro (Create)
@@ -182,7 +202,6 @@ void liberarListaProdutos();
 void registrarLog(const char *mensagem);
 void verificarEstoqueMinimo();
 void retiradaCaixa();
-bool validarCPF(const char *cpf);
 int obterProximoCodigoUsuario();
 int obterProximoCodigoCliente();
 int obterProximoCodigoCategoria();
@@ -201,6 +220,28 @@ static void descartarEntrada(void) {
     while ((caractere = getchar()) != '\n' && caractere != EOF) {}
 }
 
+// Le uma linha inteira do teclado e converte para centesimos ("49,80" ou "49.80").
+// Consome o Enter, entao nao precisa de descartarEntrada() depois.
+static bool lerValorDigitado(int64_t *centesimos) {
+    char linha[64];
+    if (!fgets(linha, sizeof linha, stdin)) return false;
+    if (strchr(linha, '\n') == NULL) { // linha maior que o buffer: descarta o resto e recusa
+        descartarEntrada();
+        return false;
+    }
+    return lerValorDecimal(linha, centesimos);
+}
+
+// Atalho para usar valores em printf: cada chamada usa um dos buffers da fila,
+// o que permite ate 4 valores no mesmo printf.
+static const char *reais(Centavos valor) {
+    static char buffers[4][TAMANHO_TEXTO_CENTAVOS];
+    static int proximo = 0;
+    char *buffer = buffers[proximo];
+    proximo = (proximo + 1) % 4;
+    return formatarCentavos(valor, buffer, TAMANHO_TEXTO_CENTAVOS);
+}
+
 int main() {
     if (!prepararPastaDados()) return 1;
     carregarTudo();     // Carrega todos os dados dos arquivos ao iniciar
@@ -215,7 +256,7 @@ int main() {
             senhaInicial[strcspn(senhaInicial, "\n")] = 0; // Remove o \n do final
         } while (strlen(senhaInicial) < 6);
 
-        NodeUsuario *novo = malloc(sizeof(NodeUsuario));
+        NodeUsuario *novo = calloc(1, sizeof(NodeUsuario));
         if (novo) { // Verifica se a alocação foi bem-sucedida
             novo->dados.codigo = 1;
             strcpy(novo->dados.nome, "Administrador Master");
@@ -390,7 +431,7 @@ void menuVendas() {
 void menu_novaVenda() {
     ItemVenda carrinho[MAX_ITENS_CARRINHO]; // Cria struct para o carrinho de compras
     int numItens = 0;
-    float totalVenda = 0;
+    Centavos totalVenda = 0;
     int codProd, qtd;
 
     while(true) {
@@ -405,7 +446,7 @@ void menu_novaVenda() {
             exibirLinha("Carrinho vazio.");
         } else {
             for(int i = 0; i < numItens; i++){ // Exibe os itens do carrinho
-                exibirLinha("%3d x %-28.28s | R$ %9.2f | Total R$ %9.2f", carrinho[i].quantidade, carrinho[i].descricao, carrinho[i].precoUnitario, carrinho[i].subtotal);
+                exibirLinha("%3d x %-28.28s | R$ %9s | Total R$ %9s", carrinho[i].quantidade, carrinho[i].descricao, reais(carrinho[i].precoUnitario), reais(carrinho[i].subtotal));
             }
         }
         exibirSeparador();
@@ -465,7 +506,7 @@ void menu_novaVenda() {
         strcpy(carrinho[numItens].descricao, p_aux->dados.nomeProduto); // Copia o nome do produto para o carrinho
         carrinho[numItens].precoUnitario = p_aux->dados.precoVenda; // Armazena o preco de venda do produto no carrinho
         carrinho[numItens].quantidade = qtd; // Armazena a quantidade do produto no carrinho
-        carrinho[numItens].subtotal = p_aux->dados.precoVenda * qtd; // Calcula o subtotal do item
+        carrinho[numItens].subtotal = p_aux->dados.precoVenda * (Centavos)qtd; // Calcula o subtotal do item
         totalVenda += carrinho[numItens].subtotal; // Atualiza o total da venda
         numItens++; // Acrescenta o numero de itens no carrinho
     }
@@ -480,26 +521,22 @@ void menu_novaVenda() {
 void menuAberturaCaixa() {
     limparTela();
     exibirCabecalho("ABERTURA DE CAIXA");
-    float valorAbertura;
-    do {
+    Centavos valorAbertura;
+    printf("Digite o valor de abertura do caixa: R$ ");
+    while (!lerValorDigitado(&valorAbertura)) { // Aceita 100, 100,00 ou 100.00
+        printf(">> ERRO: Valor invalido! Use numeros, por exemplo 100,00.\n");
         printf("Digite o valor de abertura do caixa: R$ ");
-        if (scanf("%f", &valorAbertura) != 1 || valorAbertura < 0) { // Verifica se a entrada e valida
-            printf(">> ERRO: Valor invalido! Digite um valor positivo.\n");
-            descartarEntrada(); // Limpa o buffer
-            valorAbertura = -1; // Força o loop a continuar
-        }
-    } while (valorAbertura < 0);
-    descartarEntrada();
+    }
 
     vAbre = valorAbertura; // atribui o valor de abertura
     totalCaixa = vAbre; // total do caixa
     caixaAberto = 1; // Marca que o caixa esta aberto
 
     char logMsg[100]; // Array de caracteres para armazenar a mensagem de log
-    sprintf(logMsg, "Caixa aberto com R$ %.2f", vAbre); // sprintf para formatar a mensagem, guarda o vAbre no logMsg
+    snprintf(logMsg, sizeof logMsg, "Caixa aberto com R$ %s", reais(vAbre));
     registrarLog(logMsg); // Registra o log
 
-    printf("\n>> Caixa aberto com sucesso com R$ %.2f!\n", vAbre);
+    printf("\n>> Caixa aberto com sucesso com R$ %s!\n", reais(vAbre));
 }
 
 void menuFechamentoCaixa() {
@@ -511,8 +548,8 @@ void menuFechamentoCaixa() {
     limparTela();
     exibirCabecalho("FECHAMENTO DE CAIXA");
 
-    float valorEsperado = vAbre + totalDinheiroF - totalSangrias; // Valor esperado caixa + dinheiro
-    float diferenca = totalCaixa - valorEsperado; // Calcula a diferenca entre o total do caixa e o esperado
+    Centavos valorEsperado = saldoEsperadoNoFechamento(vAbre, totalDinheiroF, totalSangrias);
+    Centavos diferenca = totalCaixa - valorEsperado; // Calcula a diferenca entre o total do caixa e o esperado
 
     exibirValor("Abertura", vAbre);
     exibirValor("Faturamento", totalVendas);
@@ -530,7 +567,7 @@ void menuFechamentoCaixa() {
     exibirSeparador();
     printf("\n");
 
-    if (fabs(diferenca) > 0.01) { // Verifica se a diferenca e maior que 0.01. fabs para obter o valor absoluto
+    if (diferenca != 0) { // Em centavos a comparacao e exata: qualquer centavo de diferenca e divergencia
         printf("!! ATENCAO: DIVERGENCIA ENCONTRADA NO CAIXA !!\n");
     }
 
@@ -543,7 +580,8 @@ void menuFechamentoCaixa() {
         caixaAberto = 0;
 
         char logMsg[256];
-        sprintf(logMsg, "Caixa fechado. Esperado: R$%.2f, Apurado: R$%.2f, Diferenca: R$%.2f", valorEsperado, totalCaixa, diferenca);
+        snprintf(logMsg, sizeof logMsg, "Caixa fechado. Esperado: R$%s, Apurado: R$%s, Diferenca: R$%s",
+                 reais(valorEsperado), reais(totalCaixa), reais(diferenca));
         registrarLog(logMsg); // Registra o fechamento
 
         // Reseta os valores para o proximo dia
@@ -600,7 +638,7 @@ void cadastrarCliente() {
         return;
     }
     limparTela();
-    NodeCliente *novo = malloc(sizeof(NodeCliente)); // Aloca memoria para um novo cliente
+    NodeCliente *novo = calloc(1, sizeof(NodeCliente)); // calloc zera o no: nenhum lixo de memoria vai parar no arquivo
     if (!novo) { printf("Erro de alocacao de memoria!\n"); return; } // Verifica se a alocacao foi bem-sucedida
 
     novo->dados.codigo = obterProximoCodigoCliente(); // Obtem o proximo codigo de cliente
@@ -653,7 +691,7 @@ void cadastrarProduto() {
         return; // Sai da funcao
     }
 
-    NodeProduto *novo = malloc(sizeof(NodeProduto)); // Aloca um novo No para produto
+    NodeProduto *novo = calloc(1, sizeof(NodeProduto)); // Aloca um novo No para produto
     if (!novo) { printf("Erro de alocacao!\n"); return; } // Verifica se a alocacao foi bem-sucedida
 
     novo->dados.codigo = obterProximoCodigoProduto(); // Pega o proximo codigo de produto
@@ -676,12 +714,15 @@ void cadastrarProduto() {
     }
 
     printf("Preco de Compra: R$ ");
-    scanf("%f", &novo->dados.precoCompra);
-    descartarEntrada(); // Limpa o buffer
+    while (!lerValorDigitado(&novo->dados.precoCompra)) {
+        printf(">> Valor invalido! Use numeros, por exemplo 12,50.\nPreco de Compra: R$ ");
+    }
     printf("Margem de Lucro (%%): ");
-    scanf("%f", &novo->dados.percentual);
-    novo->dados.precoVenda = novo->dados.precoCompra * (1 + novo->dados.percentual / 100); // Calcula o preco de venda e guarda
-    printf("Preco de Venda Calculado: R$ %.2f\n", novo->dados.precoVenda);
+    while (!lerValorDigitado(&novo->dados.margem)) { // 35,5% vira 3550 centesimos de ponto
+        printf(">> Margem invalida! Use numeros, por exemplo 35 ou 35,5.\nMargem de Lucro (%%): ");
+    }
+    novo->dados.precoVenda = calcularPrecoVenda(novo->dados.precoCompra, novo->dados.margem);
+    printf("Preco de Venda Calculado: R$ %s\n", reais(novo->dados.precoVenda));
     printf("Quantidade em Estoque: ");
     scanf("%d", &novo->dados.estoque);
     descartarEntrada(); // Limpa o buffer
@@ -702,7 +743,7 @@ void cadastrarCategoria() {
         return;
     }
     limparTela();
-    NodeCategoria *novo = malloc(sizeof(NodeCategoria));
+    NodeCategoria *novo = calloc(1, sizeof(NodeCategoria));
     if (!novo) { printf("Erro de alocacao!\n"); return; } // Verifica se a alocacao foi bem-sucedida
 
     novo->dados.codigo = obterProximoCodigoCategoria(); // Pega o proximo codigo de categoria
@@ -725,7 +766,7 @@ void cadastrarUsuario() {
         return;
     }
     limparTela();
-    NodeUsuario *novo = malloc(sizeof(NodeUsuario));
+    NodeUsuario *novo = calloc(1, sizeof(NodeUsuario));
     if (!novo) { printf("Erro de alocacao!\n"); return; } // Verifica se a alocacao foi bem-sucedida
 
     novo->dados.codigo = obterProximoCodigoUsuario(); // Pega o proximo codigo de usuario
@@ -990,18 +1031,17 @@ void excluirUsuario() {
 // FUNÇÕES DE PAGAMENTO (REFINADAS)
 // =============================================================================
 
-void menu_pagamento(float valorAPagar, ItemVenda carrinho[], int numItens) {
-    float totalPagoDinheiroNaVenda = 0, totalPagoCartaoNaVenda = 0;
-    float restanteAPagar = valorAPagar;
+void menu_pagamento(Centavos valorAPagar, ItemVenda carrinho[], int numItens) {
+    // As contas ficam em nucleo/regras.c; aqui ficam so a tela e a atualizacao do caixa
+    Pagamento pagamento = iniciarPagamento(valorAPagar);
     int opcaoPagamento;
-    bool vendaConcluida = false;
 
-    do {
+    while (!pagamentoConcluido(&pagamento)) {
         limparTela();
         exibirCabecalho("PAGAMENTO");
-        exibirValor("Restante a pagar", restanteAPagar);
-        exibirValor("Ja pago em dinheiro", totalPagoDinheiroNaVenda);
-        exibirValor("Ja pago em cartao", totalPagoCartaoNaVenda);
+        exibirValor("Restante a pagar", restanteAPagar(&pagamento));
+        exibirValor("Ja pago em dinheiro", pagamento.pagoDinheiro);
+        exibirValor("Ja pago em cartao", pagamento.pagoCartao);
         exibirSeparador();
         exibirLinha("1  Dinheiro    2  Cartao    3  Cancelar venda");
         exibirSeparador();
@@ -1012,69 +1052,59 @@ void menu_pagamento(float valorAPagar, ItemVenda carrinho[], int numItens) {
 
         switch(opcaoPagamento) {
             case 1: { // Pagamento em Dinheiro
-                float valorRecebido;
+                Centavos valorRecebido, troco;
                 printf("Informe o valor recebido em dinheiro: R$ ");
-                if (scanf("%f", &valorRecebido) != 1 || valorRecebido <= 0) { // Verifica se o valor e valido
-                    descartarEntrada(); printf("Valor invalido!\n"); pausarTela(); continue;
+                if (!lerValorDigitado(&valorRecebido)) {
+                    printf("Valor invalido!\n"); pausarTela(); continue;
                 }
-                descartarEntrada();
 
-                if (valorRecebido >= restanteAPagar) {
-                    float troco = valorRecebido - restanteAPagar; // Calcula o troco
-                    if (troco > totalCaixa) { // Verifica se o caixa tem troco suficiente
-                        printf(">> ERRO: Caixa nao tem troco suficiente (R$ %.2f)! Disponivel: R$ %.2f\n", troco, totalCaixa);
-                        pausarTela(); continue; // Pula para a proxima iteracao do loop
-                    }
-                    totalPagoDinheiroNaVenda += restanteAPagar;
-                    totalCaixa += restanteAPagar; // Adiciona o valor que 'deveria' ter sido recebido em dinheiro para a venda
-                    // O restante a pagar ja representa o valor recebido menos o troco.
-                    restanteAPagar = 0;
-                    printf("Troco: R$ %.2f\n", troco);
-                } else { // Se o valor recebido for menor que o restante a pagar
-                    totalPagoDinheiroNaVenda += valorRecebido; // Adiciona o valor recebido ao total pago em dinheiro
-                    totalCaixa += valorRecebido; // Adiciona o valor recebido ao caixa
-                    restanteAPagar -= valorRecebido; // Atualiza o restante a pagar
+                Centavos dinheiroAntes = pagamento.pagoDinheiro;
+                ResultadoPagamento resultado = pagarEmDinheiro(&pagamento, valorRecebido, totalCaixa, &troco);
+                if (resultado == PAGAMENTO_VALOR_INVALIDO) {
+                    printf("Valor invalido!\n"); pausarTela(); continue;
                 }
+                if (resultado == PAGAMENTO_SEM_TROCO) {
+                    printf(">> ERRO: Caixa nao tem troco suficiente (R$ %s)! Disponivel: R$ %s\n",
+                           reais(valorRecebido - restanteAPagar(&pagamento)), reais(totalCaixa));
+                    pausarTela(); continue;
+                }
+                totalCaixa += pagamento.pagoDinheiro - dinheiroAntes; // Fica no caixa so o valor devido
+                if (troco > 0) printf("Troco: R$ %s\n", reais(troco));
                 break;
             }
             case 2: { // Pagamento com Cartão
-                float valorPagamentoCartao;
-                printf("Quanto deseja pagar no cartao? (0 para pagar o total restante R$ %.2f): R$ ", restanteAPagar);
-                if (scanf("%f", &valorPagamentoCartao) != 1 || valorPagamentoCartao < 0) { // Verifica se o valor e valido
-                    descartarEntrada(); printf("Valor invalido!\n"); pausarTela(); continue;
+                Centavos valorPagamentoCartao;
+                printf("Quanto deseja pagar no cartao? (0 para pagar o total restante R$ %s): R$ ",
+                       reais(restanteAPagar(&pagamento)));
+                if (!lerValorDigitado(&valorPagamentoCartao)) {
+                    printf("Valor invalido!\n"); pausarTela(); continue;
                 }
-                descartarEntrada();
 
-                if (valorPagamentoCartao == 0) valorPagamentoCartao = restanteAPagar; // Se o usuario digitar 0, paga o restante total
-
-                // Pequeno ajuste para evitar problemas de ponto flutuante
-                if (valorPagamentoCartao > restanteAPagar + 0.01f) { // Verifica se o valor do cartao e maior que o restante a pagar
-                    printf(">> ERRO: Valor no cartao (R$ %.2f) maior que o devido (R$ %.2f)!\n", valorPagamentoCartao, restanteAPagar);
+                Centavos cartaoAntes = pagamento.pagoCartao;
+                ResultadoPagamento resultado = pagarNoCartao(&pagamento, valorPagamentoCartao);
+                if (resultado == PAGAMENTO_ACIMA_DO_DEVIDO) {
+                    printf(">> ERRO: Valor no cartao (R$ %s) maior que o devido (R$ %s)!\n",
+                           reais(valorPagamentoCartao), reais(restanteAPagar(&pagamento)));
                     pausarTela(); continue;
                 }
+                if (resultado != PAGAMENTO_OK) {
+                    printf("Valor invalido!\n"); pausarTela(); continue;
+                }
 
-                printf("Processando R$ %.2f no cartao...\n", valorPagamentoCartao);
+                printf("Processando R$ %s no cartao...\n", reais(pagamento.pagoCartao - cartaoAntes));
                 printf("Pagamento com cartao APROVADO!\n");
-                totalPagoCartaoNaVenda += valorPagamentoCartao; // Adiciona o valor pago no cartao ao total pago na venda
-                restanteAPagar -= valorPagamentoCartao; // Atualiza o restante a pagar
                 break;
             }
             case 3:
                 printf("Pagamento/Venda cancelada pelo usuario.\n");
-                // Em caso de cancelamento, o dinheiro já adicionado ao caixa deve ser removido.
-                // Isso garante que o caixa nao seja inflacionado por vendas canceladas apos pagamentos parciais em dinheiro.
-                totalCaixa -= totalPagoDinheiroNaVenda; // Atualiza o total do caixa removendo o dinheiro pago
+                // O dinheiro ja recebido nesta venda sai do caixa, para nao inflar o saldo
+                totalCaixa -= pagamento.pagoDinheiro;
                 return; // Sai da função, a venda nao e concluida
             default:
                 printf("Opcao invalida!\n");
                 pausarTela();
         }
-
-        if (restanteAPagar < 0.01f) { // Considera 0.01f como "zero" para float
-            vendaConcluida = true;
-        }
-
-    } while (!vendaConcluida);
+    }
 
     // Finalizacao da venda e recibo
     limparTela();
@@ -1083,31 +1113,34 @@ void menu_pagamento(float valorAPagar, ItemVenda carrinho[], int numItens) {
     exibirLinha("Recibo #%d | Venda concluida com sucesso", proximoNumeroVenda);
     exibirSeparador();
 
-    // Logica para determinar o tipo de venda (Dinheiro, Cartao, Misto)
-    if (totalPagoDinheiroNaVenda > 0 && totalPagoCartaoNaVenda > 0) { // Se ambos os tipos de pagamento foram usados
-        exibirLinha("Forma de pagamento: Misto");
-        numVendasMisto++; // Incrementa o contador de vendas mistas
-    } else if (totalPagoDinheiroNaVenda > 0) { // Se apenas dinheiro foi usado
-        exibirLinha("Forma de pagamento: Dinheiro");
-        numVendasDinheiro++; // Incrementa o contador de vendas em dinheiro
-    } else { // totalPagoCartaoNaVenda > 0
-        exibirLinha("Forma de pagamento: Cartao");
-        numVendasCartao++; // Incrementa o contador de vendas no cartao
+    switch (formaDoPagamento(&pagamento)) {
+        case FORMA_MISTO:
+            exibirLinha("Forma de pagamento: Misto");
+            numVendasMisto++;
+            break;
+        case FORMA_DINHEIRO:
+            exibirLinha("Forma de pagamento: Dinheiro");
+            numVendasDinheiro++;
+            break;
+        case FORMA_CARTAO:
+            exibirLinha("Forma de pagamento: Cartao");
+            numVendasCartao++;
+            break;
     }
 
     exibirSeparador();
     exibirValor("Total da venda", valorAPagar);
-    if (totalPagoDinheiroNaVenda > 0) {
-        exibirValor("Pago em dinheiro", totalPagoDinheiroNaVenda);
+    if (pagamento.pagoDinheiro > 0) {
+        exibirValor("Pago em dinheiro", pagamento.pagoDinheiro);
     }
-    if (totalPagoCartaoNaVenda > 0) {
-        exibirValor("Pago em cartao", totalPagoCartaoNaVenda);
+    if (pagamento.pagoCartao > 0) {
+        exibirValor("Pago em cartao", pagamento.pagoCartao);
     }
     exibirSeparador();
 
     totalVendas += valorAPagar; // Atualiza o total de vendas do dia
-    totalDinheiroF += totalPagoDinheiroNaVenda; // Atualiza
-    totalCartaoF += totalPagoCartaoNaVenda; // Atualiza o total de vendas no cartao
+    totalDinheiroF += pagamento.pagoDinheiro;
+    totalCartaoF += pagamento.pagoCartao;
 
     // Atualiza o estoque dos produtos vendidos
     for (int i = 0; i < numItens; i++) {
@@ -1138,9 +1171,9 @@ void exibirProdutos() {
     } else {
         for (NodeProduto *aux = listaProdutos; aux != NULL; aux = aux->proximo) {
             const char *categoria = obterNomeCategoria(aux->dados.codigoCategoria);
-            exibirLinha("%-4d | %-24.24s | %-16.16s | %9.2f | %7d", aux->dados.codigo,
+            exibirLinha("%-4d | %-24.24s | %-16.16s | %9s | %7d", aux->dados.codigo,
                         aux->dados.nomeProduto, categoria ? categoria : "N/A",
-                        aux->dados.precoVenda, aux->dados.estoque);
+                        reais(aux->dados.precoVenda), aux->dados.estoque);
         }
     }
     exibirSeparador();
@@ -1324,39 +1357,88 @@ void carregarCategorias() {
 void salvarProdutos() {
     FILE *f = fopen(ARQUIVO_PRODUTOS, "wb"); // Cria um arquivo binario para escrita
     if (!f) { // Se o arquivo nao puder ser aberto, exibe a mensagem de erro
-        // 'perror' exibe a mensagem de erro do sistema junto com a string passada
         perror("Erro ao abrir arquivo de produtos para escrita");
         return;
     }
+    // Cabecalho: assinatura + versao. Permite reconhecer e converter arquivos antigos.
+    uint32_t versao = VERSAO_PRODUTOS;
+    if (fwrite(ASSINATURA_PRODUTOS, 1, 4, f) != 4 || fwrite(&versao, sizeof versao, 1, f) != 1) {
+        perror("Erro ao escrever cabecalho do arquivo de produtos");
+        fclose(f);
+        return;
+    }
     for(NodeProduto *aux = listaProdutos; aux; aux = aux->proximo) { // Cria um ponteiro auxiliar para percorrer a lista de produtos
-        if (fwrite(&(aux->dados), sizeof(Produto), 1, f) != 1) { // Le os dados do produto e escreve no arquivo
-            perror("Erro ao escrever produto no arquivo"); // Se houver erro ao escrever, exibe a mensagem de erro
+        if (fwrite(&(aux->dados), sizeof(Produto), 1, f) != 1) { // Escreve os dados do produto no arquivo
+            perror("Erro ao escrever produto no arquivo");
             break;
         }
     }
     fclose(f);
 }
 
+// Insere no inicio da lista; usado pela leitura dos dois formatos de arquivo
+static void inserirProdutoCarregado(const Produto *produto) {
+    NodeProduto *novo = malloc(sizeof(NodeProduto)); // Aloca memoria para o novo No
+    if (!novo) {
+        perror("Erro de alocacao de memoria ao carregar produto");
+        return;
+    }
+    novo->dados = *produto;
+    novo->proximo = listaProdutos;
+    listaProdutos = novo;
+}
+
+// Converte um registro da versao antiga (float) para centavos
+static Produto converterProdutoLegado(const ProdutoLegado *antigo) {
+    Produto produto;
+    memset(&produto, 0, sizeof produto);
+    produto.codigo = antigo->codigo;
+    memcpy(produto.nomeProduto, antigo->nomeProduto, sizeof produto.nomeProduto);
+    produto.nomeProduto[sizeof produto.nomeProduto - 1] = '\0';
+    produto.codigoCategoria = antigo->codigoCategoria;
+    produto.precoCompra = centavosDeFloatLegado(antigo->precoCompra);
+    produto.margem = centavosDeFloatLegado(antigo->percentual); // 35.5% vira 3550
+    produto.precoVenda = centavosDeFloatLegado(antigo->precoVenda);
+    produto.estoque = antigo->estoque;
+    produto.estoqueMinimo = antigo->estoqueMinimo;
+    return produto;
+}
+
 void carregarProdutos() {
     FILE *f = fopen(ARQUIVO_PRODUTOS, "rb"); // Cria um arquivo binario para leitura
     if (!f) {
-        // Se o arquivo nao puder ser aberto, exibe a mensagem de erro
-        perror("Erro ao abrir arquivo de produtos para leitura"); // 'perror' exibe a mensagem de erro do sistema junto com a string passada
+        perror("Erro ao abrir arquivo de produtos para leitura");
         return;
     }
     liberarListaProdutos(); // Libera qualquer dado existente antes de carregar
 
-    Produto p; // Define uma variavel Produto para armazenar os dados lidos do arquivo
+    char assinatura[4];
+    uint32_t versao = 0;
+    bool formatoAtual = fread(assinatura, 1, 4, f) == 4
+                        && memcmp(assinatura, ASSINATURA_PRODUTOS, 4) == 0
+                        && fread(&versao, sizeof versao, 1, f) == 1;
 
-    while(fread(&p, sizeof(Produto), 1, f)) { // Enquanto houver dados no arquivo
-        NodeProduto *novo = malloc(sizeof(NodeProduto)); // Aloca memoria para o novo No
-        if(!novo) { // Se houver erro de alocacao
-            perror("Erro de alocacao de memoria ao carregar produto");
-            continue;
+    if (formatoAtual && versao == VERSAO_PRODUTOS) {
+        Produto p;
+        while (fread(&p, sizeof(Produto), 1, f) == 1) inserirProdutoCarregado(&p);
+    } else if (formatoAtual) {
+        fprintf(stderr, "Arquivo de produtos em versao desconhecida (%u). Nada foi carregado.\n", (unsigned)versao);
+    } else {
+        // Sem cabecalho: arquivo da versao antiga. Le, converte e regrava no formato novo.
+        rewind(f);
+        ProdutoLegado antigo;
+        int convertidos = 0;
+        while (fread(&antigo, sizeof antigo, 1, f) == 1) {
+            Produto p = converterProdutoLegado(&antigo);
+            inserirProdutoCarregado(&p);
+            convertidos++;
         }
-        novo->dados = p; // Copia os dados lidos do arquivo para o novo no
-        novo->proximo = listaProdutos; // Insere o novo no inicio da lista de produtos
-        listaProdutos = novo; // A lista de produtos agora aponta para o novo No
+        fclose(f);
+        if (convertidos > 0) {
+            salvarProdutos();
+            printf("Arquivo de produtos convertido para centavos (%d produtos).\n", convertidos);
+        }
+        return;
     }
     fclose(f);
 }
@@ -1463,33 +1545,6 @@ int obterProximoCodigoProduto() {
     return maxCod + 1; // Retorna o valor do maximo encontrado + 1, que sera o proximo codigo disponivel
 }
 
-bool validarCPF(const char *cpf) {
-    char digitos[12];
-    int quantidade = 0;
-    for (int i = 0; cpf[i] != '\0'; i++) {
-        unsigned char caractere = (unsigned char)cpf[i];
-        if (isdigit(caractere)) {
-            if (quantidade == 11) return false;
-            digitos[quantidade++] = (char)caractere;
-        } else if (caractere != '.' && caractere != '-') {
-            return false;
-        }
-    }
-    if (quantidade != 11) return false;
-    bool iguais = true;
-    for (int i = 1; i < 11; i++) {
-        if (digitos[i] != digitos[0]) iguais = false;
-    }
-    if (iguais) return false;
-    for (int tamanho = 9; tamanho <= 10; tamanho++) {
-        int soma = 0;
-        for (int i = 0; i < tamanho; i++) soma += (digitos[i] - '0') * (tamanho + 1 - i);
-        int verificador = (soma * 10) % 11;
-        if (verificador == 10) verificador = 0;
-        if (digitos[tamanho] - '0' != verificador) return false;
-    }
-    return true;
-}
 void registrarLog(const char *mensagem) { // Funcao de registro de logs, parametro mensagem deve ser uma string
     time_t now; // time_t e usado para armazenar o tempo atual, biblioteca time.h
     time(&now); // Funcao time() preenche a variavel 'now' com o tempo atual em segundos desde 1 de janeiro de 1970 (Epoch)
@@ -1515,39 +1570,36 @@ void retiradaCaixa() { // Funcao Sangria
     }
     limparTela();
     exibirCabecalho("RETIRADA DE CAIXA");
-    printf("Saldo atual em caixa: R$ %.2f\n", totalCaixa);
+    printf("Saldo atual em caixa: R$ %s\n", reais(totalCaixa));
 
-    float valorRetirada;
+    Centavos valorRetirada;
     printf("Digite o valor a ser retirado (0 para cancelar): R$ ");
 
-    if(scanf("%f", &valorRetirada) != 1 || valorRetirada < 0){ // Verifica se o valor e valido
-        descartarEntrada();
+    if (!lerValorDigitado(&valorRetirada)) { // Verifica se o valor e valido
         printf(">> ERRO: Valor invalido!\n"); // Se nao for, exibe mensagem de erro e sai da funcao
         return;
     }
-    descartarEntrada(); // Limpa buffer
 
     if(valorRetirada == 0) {
         printf("Operacao cancelada.\n");
         return;
     }
 
-    if(totalCaixa - valorRetirada < SALDO_MINIMO){ // Se o saldo apos a retirada for menor que o minimo
-        printf(">> ERRO: Saldo insuficiente! A retirada deixaria o caixa abaixo do minimo de R$ %.2f\n", SALDO_MINIMO);
-        printf("Saldo atual: R$ %.2f | Saldo minimo apos retirada: R$ %.2f\n", totalCaixa, SALDO_MINIMO);
+    if (!sangriaPermitida(totalCaixa, valorRetirada, SALDO_MINIMO)) { // O caixa nao pode ficar abaixo do minimo
+        printf(">> ERRO: Saldo insuficiente! A retirada deixaria o caixa abaixo do minimo de R$ %s\n", reais(SALDO_MINIMO));
+        printf("Saldo atual: R$ %s | Saldo minimo apos retirada: R$ %s\n", reais(totalCaixa), reais(SALDO_MINIMO));
         return;
     }
 
     totalCaixa -= valorRetirada; // Se for sucesso, totalCaixa e atualizado
     totalSangrias += valorRetirada;
-    char logMsg[100]; // Cria um array para o log
-
-    // sprintf para mostrar a mensagem e armazenar na variavel logMsg os valores das variaveis.
-    sprintf(logMsg, "Retirada de caixa (sangria) de R$ %.2f. Novo saldo: R$ %.2f", valorRetirada, totalCaixa);
+    char logMsg[128]; // Cria um array para o log
+    snprintf(logMsg, sizeof logMsg, "Retirada de caixa (sangria) de R$ %s. Novo saldo: R$ %s",
+             reais(valorRetirada), reais(totalCaixa));
     registrarLog(logMsg); // Registra o log da retirada junto com a mensagem
 
-    printf("\n>> Retirada de R$ %.2f realizada com sucesso.\n", valorRetirada);
-    printf("Novo saldo do caixa: R$ %.2f\n", totalCaixa);
+    printf("\n>> Retirada de R$ %s realizada com sucesso.\n", reais(valorRetirada));
+    printf("Novo saldo do caixa: R$ %s\n", reais(totalCaixa));
 }
 
 void verificarEstoqueMinimo() {

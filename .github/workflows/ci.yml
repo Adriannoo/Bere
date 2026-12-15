@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (${{ matrix.compilador }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compilador: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar (avisos como erro + sanitizers)
+        run: >
+          cmake -S . -B build
+          -DCMAKE_C_COMPILER=${{ matrix.compilador }}
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBERE_WERROR=ON
+          -DBERE_SANITIZE=ON
+
+      - name: Compilar
+        run: cmake --build build
+
+      - name: Testar
+        run: ctest --test-dir build --output-on-failure
+
+  windows:
+    name: Windows (MinGW-w64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Configurar (avisos como erro)
+        run: cmake -S . -B build -G Ninja -DBERE_WERROR=ON
+
+      - name: Compilar
+        run: cmake --build build
+
+      - name: Testar
+        run: ctest --test-dir build --output-on-failure

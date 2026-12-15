@@ -1,0 +1,54 @@
+name: Publicar versao web
+
+# A cada atualizacao da main, compila o Bere para WebAssembly e publica no GitHub Pages.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        with:
+          version: 7.0.5
+
+      - name: Compilar para WebAssembly
+        run: |
+          emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-web --target bere
+
+      - name: Montar o site
+        run: |
+          mkdir -p site/vendor
+          cp web/index.html web/estilo.css web/app.mjs build-web/bere.mjs build-web/bere.wasm site/
+          cp web/vendor/xterm.mjs web/vendor/xterm.css web/vendor/xterm-pty.mjs web/vendor/LICENSE-*.txt site/vendor/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write       # so este job publica
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

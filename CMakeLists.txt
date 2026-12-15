@@ -26,7 +26,7 @@ if(NOT WIN32)
 endif()
 
 # Nucleo: regras puras, sem entrada/saida. E o que os testes exercitam.
-add_library(bere_nucleo STATIC nucleo/dinheiro.c nucleo/regras.c nucleo/livro.c)
+add_library(bere_nucleo STATIC nucleo/dinheiro.c nucleo/regras.c nucleo/livro.c nucleo/sha256.c)
 target_include_directories(bere_nucleo PUBLIC nucleo)
 target_link_libraries(bere_nucleo PUBLIC bere_opcoes)
 if(NOT MSVC)
@@ -37,6 +37,16 @@ endif()
 add_executable(bere bere_4.c plataforma.c)
 target_link_libraries(bere PRIVATE bere_nucleo)
 
+if(EMSCRIPTEN)
+    # Versao web: o mesmo programa em WebAssembly, com o terminal do navegador
+    # (xterm.js + xterm-pty). Asyncify pausa o programa no fgets/scanf sem travar a pagina.
+    set_target_properties(bere PROPERTIES SUFFIX ".mjs")
+    target_link_options(bere PRIVATE
+        -sASYNCIFY -sFORCE_FILESYSTEM -sALLOW_MEMORY_GROWTH -sENVIRONMENT=web
+        -sEXPORTED_RUNTIME_METHODS=FS
+        "--js-library=${CMAKE_SOURCE_DIR}/web/vendor/emscripten-pty.js")
+endif()
+
 # Testes
 enable_testing()
 add_executable(teste_nucleo tests/teste_nucleo.c)
@@ -46,3 +56,7 @@ add_test(NAME nucleo COMMAND teste_nucleo)
 add_executable(teste_livro tests/teste_livro.c)
 target_link_libraries(teste_livro PRIVATE bere_nucleo)
 add_test(NAME livro COMMAND teste_livro)
+
+add_executable(teste_sha256 tests/teste_sha256.c)
+target_link_libraries(teste_sha256 PRIVATE bere_nucleo)
+add_test(NAME sha256 COMMAND teste_sha256)

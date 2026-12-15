@@ -7,6 +7,7 @@
 #include "regras.h"
 #include "livro.h"
 #include <stdbool.h>
+#include <errno.h>
 #include <string.h>
 #include <ctype.h>
 
@@ -250,6 +251,7 @@ static const char *reais(Centavos valor) {
 // =============================================================================
 
 static int64_t proximoSeqLivro = 1; // seq global: nunca volta a 1, nem no fechamento
+static char ultimoHashLivro[SHA256_TAMANHO_HEX] = LIVRO_HASH_INICIAL; // elo da proxima linha
 
 // Login do operador como aparece no livro. Logins antigos com espaco ou ';'
 // nao cabem no formato, entao viram "usuario_<codigo>".
@@ -260,7 +262,7 @@ static void operadorAtual(char *destino, size_t tamanho) {
 }
 
 // Grava os eventos no fim do livro, todos de uma vez, e forca a ida ao disco.
-// Preenche seq, data e operador. So avanca o seq se tudo foi gravado.
+// Preenche seq, data, operador e hash. So avanca seq e corrente se tudo foi gravado.
 static bool gravarNoLivro(EventoLivro eventos[], int quantidade) {
     char dataHora[LIVRO_TAM_DATA], operador[LIVRO_TAM_OPERADOR];
     if (!dataHoraAtualISO(dataHora, sizeof dataHora)) return false;
@@ -269,12 +271,18 @@ static bool gravarNoLivro(EventoLivro eventos[], int quantidade) {
     size_t capacidade = (size_t)quantidade * (LIVRO_TAM_LINHA + 1);
     char *texto = malloc(capacidade);
     if (!texto) return false;
+    char hashAnterior[SHA256_TAMANHO_HEX];
+    memcpy(hashAnterior, ultimoHashLivro, sizeof hashAnterior);
     size_t usado = 0;
     for (int i = 0; i < quantidade; i++) {
         eventos[i].seq = proximoSeqLivro + i;
         memcpy(eventos[i].dataHora, dataHora, sizeof dataHora);
         memcpy(eventos[i].operador, operador, sizeof operador);
-        if (!formatarLinhaLivro(&eventos[i], texto + usado, LIVRO_TAM_LINHA)) { free(texto); return false; }
+        if (!formatarLinhaComHash(&eventos[i], hashAnterior, texto + usado, LIVRO_TAM_LINHA)) {
+            free(texto);
+            return false;
+        }
+        memcpy(hashAnterior, eventos[i].hash, sizeof hashAnterior);
         usado += strlen(texto + usado);
         texto[usado++] = '\n';
     }
@@ -286,8 +294,12 @@ static bool gravarNoLivro(EventoLivro eventos[], int quantidade) {
     if (arquivo && fclose(arquivo) != 0) gravado = false;
     free(texto);
 
-    if (gravado) proximoSeqLivro += quantidade;
-    else perror("Erro ao gravar no livro-caixa");
+    if (gravado) {
+        proximoSeqLivro += quantidade;
+        memcpy(ultimoHashLivro, hashAnterior, sizeof ultimoHashLivro);
+    } else {
+        perror("Erro ao gravar no livro-caixa");
+    }
     return gravado;
 }
 
@@ -295,8 +307,47 @@ static bool gravarEventoNoLivro(EventoLivro evento) {
     return gravarNoLivro(&evento, 1);
 }
 
+// Converte um livro da etapa 1 (v1, sem hash) para o formato encadeado (v2).
+// O original fica guardado como livro.v1.bak. Linhas ilegiveis ficam de fora.
+static bool migrarLivroV1(FILE *original) {
+    FILE *novo = fopen(ARQUIVO_LIVRO ".novo", "wb");
+    if (!novo || fputs(LIVRO_CABECALHO "\n", novo) == EOF) {
+        perror("Erro ao converter o livro-caixa");
+        if (novo) fclose(novo);
+        return false;
+    }
+    char linha[LIVRO_TAM_LINHA + 2], saida[LIVRO_TAM_LINHA];
+    char hashAnterior[SHA256_TAMANHO_HEX] = LIVRO_HASH_INICIAL;
+    int convertidas = 0, descartadas = 0;
+    bool ok = true;
+    while (ok && fgets(linha, sizeof linha, original)) {
+        if (linha[0] == '#' || linha[0] == '\n' || linha[0] == '\r') continue;
+        EventoLivro evento;
+        if (!lerLinhaLivro(linha, &evento)) { descartadas++; continue; }
+        ok = formatarLinhaComHash(&evento, hashAnterior, saida, sizeof saida)
+             && fputs(saida, novo) != EOF && fputc('\n', novo) != EOF;
+        memcpy(hashAnterior, evento.hash, sizeof hashAnterior);
+        convertidas++;
+    }
+    ok = ok && sincronizarArquivo(novo);
+    if (fclose(novo) != 0) ok = false;
+    fclose(original);
+
+    remove(ARQUIVO_LIVRO ".v1.bak");
+    if (!ok || rename(ARQUIVO_LIVRO, ARQUIVO_LIVRO ".v1.bak") != 0
+        || rename(ARQUIVO_LIVRO ".novo", ARQUIVO_LIVRO) != 0) {
+        perror("Erro ao substituir o livro-caixa convertido");
+        return false;
+    }
+    printf("Livro-caixa convertido para o formato com hash (%d linhas", convertidas);
+    if (descartadas > 0) printf(", %d ilegiveis deixadas de fora", descartadas);
+    printf("). Original guardado em %s.v1.bak\n", ARQUIVO_LIVRO);
+    return true;
+}
+
 // Abre o livro ao iniciar: cria o arquivo na primeira vez (com o inventario dos
-// produtos que ja existem) ou descobre o proximo seq a partir das linhas gravadas.
+// produtos que ja existem), converte o formato antigo ou retoma seq e corrente
+// a partir das linhas gravadas, conferindo a corrente pelo caminho.
 static bool prepararLivro(void) {
     FILE *arquivo = fopen(ARQUIVO_LIVRO, "rb");
     if (arquivo == NULL) {
@@ -318,40 +369,48 @@ static bool prepararLivro(void) {
     }
 
     char linha[LIVRO_TAM_LINHA + 2];
-    int numeroLinha = 0, invalidas = 0;
-    bool primeira = true, terminaComQuebra = true;
+    if (!fgets(linha, sizeof linha, arquivo)) linha[0] = '\0';
+    if (strncmp(linha, LIVRO_CABECALHO_V1, strlen(LIVRO_CABECALHO_V1)) == 0) {
+        rewind(arquivo);
+        if (!migrarLivroV1(arquivo)) return false;
+        return prepararLivro(); // reabre ja no formato novo
+    }
+    if (strncmp(linha, LIVRO_CABECALHO, strlen(LIVRO_CABECALHO)) != 0) {
+        fprintf(stderr, "O arquivo %s nao e um livro-caixa reconhecido.\n", ARQUIVO_LIVRO);
+        fclose(arquivo);
+        return false;
+    }
+
+    Auditoria auditoria;
+    iniciarAuditoria(&auditoria, NULL);
+    int numeroLinha = 1;
+    bool terminaComQuebra = true;
     while (fgets(linha, sizeof linha, arquivo)) {
         size_t tamanho = strlen(linha);
-        bool linhaCompleta = tamanho > 0 && linha[tamanho - 1] == '\n';
-        terminaComQuebra = linhaCompleta;
-        if (!linhaCompleta && !feof(arquivo)) { // linha maior que o limite: descarta o resto
+        terminaComQuebra = tamanho > 0 && linha[tamanho - 1] == '\n';
+        if (!terminaComQuebra && !feof(arquivo)) { // linha maior que o limite: descarta o resto
             int c;
             while ((c = fgetc(arquivo)) != '\n' && c != EOF) {}
             terminaComQuebra = (c == '\n');
         }
         numeroLinha++;
-        if (primeira) {
-            primeira = false;
-            if (strncmp(linha, LIVRO_CABECALHO, strlen(LIVRO_CABECALHO)) != 0) {
-                fprintf(stderr, "O arquivo %s nao e um livro-caixa reconhecido.\n", ARQUIVO_LIVRO);
-                fclose(arquivo);
-                return false;
-            }
-            continue;
-        }
+        auditarLinha(&auditoria, linha, numeroLinha);
+        // A proxima linha se encadeia a ultima linha legivel, mesmo se houver problema antes
         EventoLivro evento;
-        if (lerLinhaLivro(linha, &evento)) {
+        if (lerLinhaLivro(linha, &evento) && evento.hash[0] != '\0') {
             if (evento.seq >= proximoSeqLivro) proximoSeqLivro = evento.seq + 1;
-        } else {
-            invalidas++;
+            memcpy(ultimoHashLivro, evento.hash, sizeof ultimoHashLivro);
         }
     }
     fclose(arquivo);
 
-    if (invalidas > 0) {
-        printf("Aviso: %d linha(s) do livro-caixa nao puderam ser lidas.\n", invalidas);
+    if (auditoria.problema != AUDITORIA_OK) {
+        printf("ATENCAO: o livro-caixa tem um problema na linha %d (%s).\n",
+               auditoria.linhaDoProblema, descreverProblema(auditoria.problema));
+        printf("Confira em Relatorios > Auditar livro-caixa.\n");
+        pausarTela();
     }
-    if (!terminaComQuebra && numeroLinha > 0) {
+    if (!terminaComQuebra) {
         // Gravacao interrompida no meio de uma linha: comeca a proxima numa linha nova
         arquivo = fopen(ARQUIVO_LIVRO, "ab");
         if (!arquivo || fputc('\n', arquivo) == EOF || !sincronizarArquivo(arquivo)) {
@@ -362,6 +421,74 @@ static bool prepararLivro(void) {
         fclose(arquivo);
     }
     return true;
+}
+
+// Relatorios > Auditar: refaz a corrente inteira, recalcula o caixa e,
+// se o administrador informar, confere o codigo anotado num fechamento.
+static void auditarLivroCaixa(void) {
+    if (usuarioLogado.permissao != ADMINISTRADOR) {
+        printf("\n>> ACESSO NEGADO: Apenas administradores podem auditar o livro-caixa.\n");
+        pausarTela();
+        return;
+    }
+    limparTela();
+    exibirCabecalho("AUDITORIA DO LIVRO-CAIXA");
+    char ancora[32];
+    printf("Codigo de conferencia de um fechamento (8 caracteres, Enter para pular): ");
+    if (!fgets(ancora, sizeof ancora, stdin)) ancora[0] = '\0';
+    if (strchr(ancora, '\n') == NULL && !feof(stdin)) descartarEntrada();
+    ancora[strcspn(ancora, "\r\n")] = '\0';
+    if (ancora[0] != '\0' && strlen(ancora) != LIVRO_TAM_ANCORA - 1) {
+        printf(">> ERRO: O codigo tem %d caracteres.\n", LIVRO_TAM_ANCORA - 1);
+        pausarTela();
+        return;
+    }
+
+    FILE *arquivo = fopen(ARQUIVO_LIVRO, "rb");
+    if (!arquivo) {
+        printf(">> ERRO: Livro-caixa nao encontrado.\n");
+        pausarTela();
+        return;
+    }
+    Auditoria auditoria;
+    iniciarAuditoria(&auditoria, ancora);
+    char linha[LIVRO_TAM_LINHA + 2];
+    int numeroLinha = 0;
+    while (fgets(linha, sizeof linha, arquivo)) {
+        numeroLinha++;
+        if (numeroLinha == 1) continue; // cabecalho, ja conferido ao iniciar
+        if (!auditarLinha(&auditoria, linha, numeroLinha)) break;
+    }
+    fclose(arquivo);
+
+    char codigo[LIVRO_TAM_ANCORA];
+    codigoDeConferencia(auditoria.hashAnterior, codigo);
+    limparTela();
+    exibirCabecalho("AUDITORIA DO LIVRO-CAIXA");
+    exibirLinha("Registros conferidos: %d", auditoria.linhasConferidas);
+    exibirLinha("Ultimo registro valido: #%lld | codigo atual: %s",
+                (long long)auditoria.ultimoSeq, codigo);
+    exibirLinha("Fechamentos conferidos: %d | divergentes: %d",
+                auditoria.fechamentos, auditoria.fechamentosDivergentes);
+    exibirSeparador();
+    if (auditoria.problema == AUDITORIA_OK) {
+        exibirLinha("OK  Corrente integra: nenhuma linha alterada, removida ou inserida.");
+    } else {
+        exibirLinha("ALERTA  Problema na linha %d do arquivo", auditoria.linhaDoProblema);
+        exibirLinha("        %s", descreverProblema(auditoria.problema));
+        if (auditoria.seqDoProblema > 0) exibirLinha("        registro #%lld", (long long)auditoria.seqDoProblema);
+    }
+    if (ancora[0] != '\0') {
+        if (auditoria.ancoraEncontrada) {
+            exibirLinha("OK  Codigo %s confere com o fechamento #%lld.", auditoria.ancora,
+                        (long long)auditoria.seqDaAncora);
+        } else {
+            exibirLinha("ALERTA  Codigo %s nao corresponde a nenhum fechamento valido:", auditoria.ancora);
+            exibirLinha("        o livro pode ter sido truncado ou recalculado.");
+        }
+    }
+    exibirSeparador();
+    pausarTela();
 }
 
 // Le uma data AAAA-MM-DD do teclado; vazio usa a data de hoje
@@ -387,6 +514,163 @@ static const char *nomeDoProduto(int codigo) {
         if (p->dados.codigo == codigo) return p->dados.nomeProduto;
     }
     return "(produto excluido)";
+}
+
+// Le o livro inteiro (ou ate a data) e reconstroi o estoque de cada produto
+static bool reconstruirEstoquePeloLivro(ReconstrucaoEstoque *reconstrucao, int *invalidas) {
+    FILE *arquivo = fopen(ARQUIVO_LIVRO, "rb");
+    if (!arquivo) return false;
+    char linha[LIVRO_TAM_LINHA + 2];
+    *invalidas = 0;
+    while (fgets(linha, sizeof linha, arquivo)) {
+        if (linha[0] == '#' || linha[0] == '\n' || linha[0] == '\r') continue;
+        EventoLivro evento;
+        if (lerLinhaLivro(linha, &evento)) aplicarNaReconstrucao(reconstrucao, &evento);
+        else (*invalidas)++;
+    }
+    fclose(arquivo);
+    return true;
+}
+
+static NodeProduto *buscarProduto(int codigo) {
+    for (NodeProduto *p = listaProdutos; p; p = p->proximo) {
+        if (p->dados.codigo == codigo) return p;
+    }
+    return NULL;
+}
+
+// Contagem fisica: o administrador informa quanto ha na prateleira; a diferenca
+// para o livro vira um AJUSTE gravado no livro, e o cadastro passa a esse valor.
+static void ajustarPorContagem(const ReconstrucaoEstoque *reconstrucao) {
+    int codigo, contado;
+    printf("\nCodigo do produto para ajustar pela contagem fisica (0 para sair): ");
+    if (scanf("%d", &codigo) != 1) codigo = 0;
+    descartarEntrada();
+    if (codigo == 0) return;
+    NodeProduto *produto = buscarProduto(codigo);
+    if (!produto) { printf(">> ERRO: Produto nao encontrado.\n"); return; }
+    printf("Quantidade contada na prateleira: ");
+    if (scanf("%d", &contado) != 1 || contado < 0) {
+        descartarEntrada();
+        printf(">> ERRO: Quantidade invalida.\n");
+        return;
+    }
+    descartarEntrada();
+
+    int64_t noLivro = produto->dados.estoque; // produto fora do livro: parte do cadastro
+    estoqueReconstruido(reconstrucao, codigo, &noLivro);
+    EventoLivro ajuste = novoEvento(EVENTO_AJUSTE);
+    adicionarCampo(&ajuste, "produto", codigo);
+    adicionarCampo(&ajuste, "delta", contado - noLivro);
+    adicionarCampo(&ajuste, "estoque", contado);
+    if (!gravarEventoNoLivro(ajuste)) {
+        printf(">> ERRO: Nao foi possivel registrar o ajuste no livro-caixa. Nada mudou.\n");
+        return;
+    }
+    produto->dados.estoque = contado;
+    salvarProdutos();
+    printf(">> Ajuste registrado: %s passou a %d (diferenca %+lld).\n",
+           produto->dados.nomeProduto, contado, (long long)(contado - noLivro));
+}
+
+// Relatorios > Conferir estoque: compara o cadastro com o estoque que o livro
+// diz que deveria existir, ou mostra o estoque numa data passada.
+static void conferirEstoquePeloLivro(void) {
+    if (usuarioLogado.permissao != ADMINISTRADOR) {
+        printf("\n>> ACESSO NEGADO: Apenas administradores podem conferir o estoque.\n");
+        pausarTela();
+        return;
+    }
+    static ReconstrucaoEstoque reconstrucao; // ~6 KB: fora da pilha
+    char data[32];
+    limparTela();
+    exibirCabecalho("CONFERIR ESTOQUE PELO LIVRO-CAIXA");
+    printf("Estoque em qual data? (AAAA-MM-DD, Enter para agora): ");
+    if (!fgets(data, sizeof data, stdin)) data[0] = '\0';
+    if (strchr(data, '\n') == NULL && !feof(stdin)) descartarEntrada();
+    data[strcspn(data, "\r\n")] = '\0';
+    bool historico = data[0] != '\0';
+    int invalidas = 0;
+    if (!iniciarReconstrucao(&reconstrucao, data)) {
+        printf(">> ERRO: Data invalida.\n");
+        pausarTela();
+        return;
+    }
+    if (!reconstruirEstoquePeloLivro(&reconstrucao, &invalidas)) {
+        printf(">> ERRO: Livro-caixa nao encontrado.\n");
+        pausarTela();
+        return;
+    }
+
+    limparTela();
+    if (historico) {
+        exibirCabecalho("ESTOQUE NO FIM DO DIA (LIVRO-CAIXA)");
+        exibirLinha("Data: %s", reconstrucao.ate);
+        exibirSeparador();
+        exibirLinha("%-4s | %-50s | %14s", "COD", "PRODUTO", "ESTOQUE");
+        int mostrados = 0;
+        for (int i = 0; i < reconstrucao.quantidade; i++) {
+            const EstoqueNoLivro *item = &reconstrucao.produtos[i];
+            if (!item->ativo) continue;
+            exibirLinha("%-4d | %-50.50s | %14lld", item->codigoProduto,
+                        nomeDoProduto(item->codigoProduto), (long long)item->estoque);
+            mostrados++;
+        }
+        if (mostrados == 0) exibirLinha("Nenhum produto no livro ate essa data.");
+        exibirSeparador();
+        pausarTela();
+        return;
+    }
+
+    exibirCabecalho("CONFERIR ESTOQUE PELO LIVRO-CAIXA");
+    exibirLinha("%-4s | %-30s | %10s | %10s | %8s", "COD", "PRODUTO", "LIVRO", "CADASTRO", "DIFERENCA");
+    exibirSeparador();
+    int divergentes = 0;
+    for (NodeProduto *p = listaProdutos; p; p = p->proximo) {
+        int64_t noLivro;
+        if (!estoqueReconstruido(&reconstrucao, p->dados.codigo, &noLivro)) {
+            exibirLinha("%-4d | %-30.30s | %10s | %10d | %8s", p->dados.codigo,
+                        p->dados.nomeProduto, "-", p->dados.estoque, "fora");
+            divergentes++;
+            continue;
+        }
+        int64_t diferenca = p->dados.estoque - noLivro;
+        if (diferenca != 0) divergentes++;
+        exibirLinha("%-4d | %-30.30s | %10lld | %10d | %+8lld", p->dados.codigo,
+                    p->dados.nomeProduto, (long long)noLivro, p->dados.estoque, (long long)diferenca);
+    }
+    exibirSeparador();
+    if (divergentes == 0) exibirLinha("OK  Cadastro e livro-caixa conferem.");
+    else exibirLinha("ALERTA  %d produto(s) com diferenca entre cadastro e livro.", divergentes);
+    exibirSeparador();
+    if (invalidas > 0) printf("Aviso: %d linha(s) do livro nao puderam ser lidas.\n", invalidas);
+    if (reconstrucao.produtosDescartados) printf("Aviso: mais de %d produtos no livro; conferencia parcial.\n", RESUMO_MAX_PRODUTOS);
+
+    if (divergentes > 0) {
+        printf("\nCorrigir o cadastro com os valores do livro? (s/n): ");
+        char confirma = 'n';
+        if (scanf(" %c", &confirma) != 1) confirma = 'n';
+        descartarEntrada();
+        if (tolower(confirma) == 's') {
+            int corrigidos = 0;
+            for (NodeProduto *p = listaProdutos; p; p = p->proximo) {
+                int64_t noLivro;
+                if (estoqueReconstruido(&reconstrucao, p->dados.codigo, &noLivro)
+                    && noLivro != p->dados.estoque) {
+                    char logMsg[160];
+                    snprintf(logMsg, sizeof logMsg, "Estoque de '%.60s' corrigido pelo livro: %d -> %lld",
+                             p->dados.nomeProduto, p->dados.estoque, (long long)noLivro);
+                    registrarLog(logMsg);
+                    p->dados.estoque = (int)noLivro;
+                    corrigidos++;
+                }
+            }
+            salvarProdutos();
+            printf(">> %d produto(s) corrigido(s) pelo livro.\n", corrigidos);
+        }
+    }
+    ajustarPorContagem(&reconstrucao);
+    pausarTela();
 }
 
 static void exibirVendasPorPeriodo(void) {
@@ -445,6 +729,9 @@ static void exibirVendasPorPeriodo(void) {
 }
 
 int main(void) {
+#ifdef __EMSCRIPTEN__
+    setvbuf(stdout, NULL, _IONBF, 0); // no navegador, mostra o prompt antes de esperar a digitacao
+#endif
     if (!prepararPastaDados()) return 1;
     carregarTudo();     // Carrega todos os dados dos arquivos ao iniciar
     if (!prepararLivro()) return 1; // Sem livro-caixa nao ha como registrar vendas
@@ -791,7 +1078,7 @@ void menuFechamentoCaixa(void) {
         adicionarCampo(&fechamento, "esperado", valorEsperado);
         adicionarCampo(&fechamento, "apurado", totalCaixa);
         adicionarCampo(&fechamento, "diferenca", diferenca);
-        if (!gravarEventoNoLivro(fechamento)) {
+        if (!gravarNoLivro(&fechamento, 1)) { // por ponteiro: o hash gravado volta em fechamento.hash
             printf("\n>> ERRO: Nao foi possivel registrar o fechamento no livro-caixa. Caixa continua aberto.\n");
             return;
         }
@@ -813,7 +1100,11 @@ void menuFechamentoCaixa(void) {
         numVendasCartao = 0;
         numVendasMisto = 0;
 
+        char codigo[LIVRO_TAM_ANCORA];
+        codigoDeConferencia(fechamento.hash, codigo);
         printf("\n>> Caixa fechado com sucesso!\n");
+        printf(">> Codigo de conferencia deste fechamento: %s\n", codigo);
+        printf("   Anote ou fotografe: ele permite provar depois que o livro nao foi alterado.\n");
     } else {
         printf("\nFechamento cancelado.\n");
     }
@@ -821,7 +1112,7 @@ void menuFechamentoCaixa(void) {
 
 void menuRelatorios(void) {
     int opcao = 0;
-    while(opcao != 6){
+    while(opcao != 8){
         limparTela();
         exibirCabecalho("RELATORIOS");
         exibirLinha("1  Vendas desta sessao");
@@ -829,7 +1120,9 @@ void menuRelatorios(void) {
         exibirLinha("3  Produtos cadastrados");
         exibirLinha("4  Clientes cadastrados");
         exibirLinha("5  Logs do sistema");
-        exibirLinha("6  Voltar ao menu principal");
+        exibirLinha("6  Auditar livro-caixa");
+        exibirLinha("7  Conferir estoque pelo livro");
+        exibirLinha("8  Voltar ao menu principal");
         exibirSeparador();
         printf("\n  Escolha uma opcao: ");
 
@@ -842,7 +1135,9 @@ void menuRelatorios(void) {
             case 3: limparTela(); exibirProdutos(); pausarTela(); break; // Lista de produtos
             case 4: limparTela(); exibirClientes(); pausarTela(); break; // Lista de clientes
             case 5: exibirLogs(); break; // Logs
-            case 6: break;
+            case 6: auditarLivroCaixa(); break; // Confere a corrente de hashes
+            case 7: conferirEstoquePeloLivro(); break; // Replay do estoque
+            case 8: break;
             default: printf("Opcao invalida!\n"); pausarTela();
         }
     }
@@ -1519,7 +1814,7 @@ void carregarUsuarios(void) {
     if (!f) {
         // Arquivo nao existe ou nao pode ser aberto
         // A funcao perror exibe a mensagem de erro do sistema junto com a string passada
-        perror("Erro ao abrir arquivo de usuarios!");
+        if (errno != ENOENT) perror("Erro ao abrir arquivo de usuarios!"); // Na primeira execucao o arquivo ainda nao existe
         return;
     }
     liberarListaUsuarios(); // Libera qualquer dado existente antes de carregar
@@ -1596,7 +1891,7 @@ void carregarCategorias(void) {
     FILE *f = fopen(ARQUIVO_CATEGORIAS, "rb"); // Cria um arquivo binario para leitura
     if (!f) {
         // Se o arquivo nao puder ser aberto, exibe a mensagem de erro
-        perror("Erro ao abrir arquivo de categorias para leitura");
+        if (errno != ENOENT) perror("Erro ao abrir arquivo de categorias para leitura"); // Na primeira execucao o arquivo ainda nao existe
         return;
     }
 
@@ -1669,7 +1964,7 @@ static Produto converterProdutoLegado(const ProdutoLegado *antigo) {
 void carregarProdutos(void) {
     FILE *f = fopen(ARQUIVO_PRODUTOS, "rb"); // Cria um arquivo binario para leitura
     if (!f) {
-        perror("Erro ao abrir arquivo de produtos para leitura");
+        if (errno != ENOENT) perror("Erro ao abrir arquivo de produtos para leitura"); // Na primeira execucao o arquivo ainda nao existe
         return;
     }
     liberarListaProdutos(); // Libera qualquer dado existente antes de carregar

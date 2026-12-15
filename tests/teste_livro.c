@@ -313,6 +313,48 @@ static void testarAncora(void) {
     CHECAR(auditoria.fechamentosDivergentes == 1); // e o caixa recalculado nao bate
 }
 
+static void testarReconstrucaoDoEstoque(void) {
+    static ReconstrucaoEstoque estoque;
+    const char *linhas[] = {
+        "1;2026-12-14T08:00:00;sistema;INVENTARIO;produto=1;estoque=12",
+        "2;2026-12-14T09:00:00;admin;PRODUTO_CRIADO;produto=2;estoque=10;preco=1355",
+        "3;2026-12-14T10:00:00;maria;ITEM;venda=9;produto=1;qtd=2;unit=2665",
+        "4;2026-12-15T10:00:00;maria;ITEM;venda=9;produto=2;qtd=3;unit=1355",
+        "5;2026-12-15T11:00:00;admin;AJUSTE;produto=1;delta=-1;estoque=9",
+        "6;2026-12-15T12:00:00;admin;PRODUTO_CRIADO;produto=3;estoque=5;preco=100",
+        "7;2026-12-15T13:00:00;admin;PRODUTO_EXCLUIDO;produto=3;estoque=5",
+        "8;2026-12-16T09:00:00;maria;ITEM;venda=9;produto=2;qtd=1;unit=1355",
+        "9;2026-12-16T09:00:00;maria;ITEM;venda=9;produto=99;qtd=1;unit=1",   // nunca inventariado
+    };
+    int64_t valor = 0;
+
+    CHECAR(iniciarReconstrucao(&estoque, NULL));
+    for (size_t i = 0; i < sizeof linhas / sizeof linhas[0]; i++) {
+        EventoLivro evento;
+        CHECAR(lerLinhaLivro(linhas[i], &evento));
+        aplicarNaReconstrucao(&estoque, &evento);
+    }
+    CHECAR(estoqueReconstruido(&estoque, 1, &valor) && valor == 9);  // 12 - 2 - 1
+    CHECAR(estoqueReconstruido(&estoque, 2, &valor) && valor == 6);  // 10 - 3 - 1
+    CHECAR(!estoqueReconstruido(&estoque, 3, &valor));               // excluido
+    CHECAR(!estoqueReconstruido(&estoque, 99, &valor));              // sem estoque inicial
+    CHECAR(!estoqueReconstruido(&estoque, 42, &valor));              // nunca apareceu
+
+    // Estoque no fim de 14/12: so os eventos desse dia ou antes
+    CHECAR(iniciarReconstrucao(&estoque, "2026-12-14"));
+    for (size_t i = 0; i < sizeof linhas / sizeof linhas[0]; i++) {
+        EventoLivro evento;
+        CHECAR(lerLinhaLivro(linhas[i], &evento));
+        aplicarNaReconstrucao(&estoque, &evento);
+    }
+    CHECAR(estoqueReconstruido(&estoque, 1, &valor) && valor == 10);
+    CHECAR(estoqueReconstruido(&estoque, 2, &valor) && valor == 10);
+    CHECAR(!estoqueReconstruido(&estoque, 3, &valor));               // ainda nao existia
+
+    CHECAR(!iniciarReconstrucao(&estoque, "14/12/2026"));
+    CHECAR(nomeDoTipo(EVENTO_AJUSTE) != NULL && strcmp(nomeDoTipo(EVENTO_AJUSTE), "AJUSTE") == 0);
+}
+
 int main(void) {
     testarFormatacao();
     testarCampos();
@@ -327,5 +369,6 @@ int main(void) {
     testarAuditoriaDetectaTrocaDeOrdem();
     testarAuditoriaLinhaSemHash();
     testarAncora();
+    testarReconstrucaoDoEstoque();
     return FIM_DOS_TESTES();
 }

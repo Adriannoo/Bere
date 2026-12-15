@@ -186,6 +186,14 @@ O sistema já tem produtos com estoque antes do livro existir. Na primeira execu
 
 Se o replay e o cadastro discordarem, só o administrador pode escolher "corrigir pelo livro". A correção grava um `AJUSTE` no próprio livro, então nada some sem rastro. Hoje não existe entrada de mercadoria. Quando existir, ela vira mais um tipo de evento (`ENTRADA`), sem mudar o algoritmo.
 
+### 5.4 Implementado na etapa 3
+
+- `nucleo/livro.c`: `ReconstrucaoEstoque` com `iniciarReconstrucao`, `aplicarNaReconstrucao` e `estoqueReconstruido`, puro e testado.
+- **Relatórios → Conferir estoque pelo livro** (administrador): tabela `livro × cadastro × diferença`; produtos fora do livro aparecem como `fora`.
+- Divergência: "corrigir o cadastro pelo livro" ajusta o cadastro e registra no log de texto. O livro não muda, porque já estava certo.
+- Contagem física: grava `AJUSTE;produto;delta;estoque` no livro e atualiza o cadastro. Também serve como entrada de mercadoria até existir um evento `ENTRADA`.
+- Estoque em uma data: o mesmo replay, ignorando eventos depois do fim do dia informado.
+
 ## 6. Ideia 5: a Bere no navegador
 
 ### 6.1 Caminhos possíveis

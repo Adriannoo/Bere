@@ -515,6 +515,163 @@ static const char *nomeDoProduto(int codigo) {
     return "(produto excluido)";
 }
 
+// Le o livro inteiro (ou ate a data) e reconstroi o estoque de cada produto
+static bool reconstruirEstoquePeloLivro(ReconstrucaoEstoque *reconstrucao, int *invalidas) {
+    FILE *arquivo = fopen(ARQUIVO_LIVRO, "rb");
+    if (!arquivo) return false;
+    char linha[LIVRO_TAM_LINHA + 2];
+    *invalidas = 0;
+    while (fgets(linha, sizeof linha, arquivo)) {
+        if (linha[0] == '#' || linha[0] == '\n' || linha[0] == '\r') continue;
+        EventoLivro evento;
+        if (lerLinhaLivro(linha, &evento)) aplicarNaReconstrucao(reconstrucao, &evento);
+        else (*invalidas)++;
+    }
+    fclose(arquivo);
+    return true;
+}
+
+static NodeProduto *buscarProduto(int codigo) {
+    for (NodeProduto *p = listaProdutos; p; p = p->proximo) {
+        if (p->dados.codigo == codigo) return p;
+    }
+    return NULL;
+}
+
+// Contagem fisica: o administrador informa quanto ha na prateleira; a diferenca
+// para o livro vira um AJUSTE gravado no livro, e o cadastro passa a esse valor.
+static void ajustarPorContagem(const ReconstrucaoEstoque *reconstrucao) {
+    int codigo, contado;
+    printf("\nCodigo do produto para ajustar pela contagem fisica (0 para sair): ");
+    if (scanf("%d", &codigo) != 1) codigo = 0;
+    descartarEntrada();
+    if (codigo == 0) return;
+    NodeProduto *produto = buscarProduto(codigo);
+    if (!produto) { printf(">> ERRO: Produto nao encontrado.\n"); return; }
+    printf("Quantidade contada na prateleira: ");
+    if (scanf("%d", &contado) != 1 || contado < 0) {
+        descartarEntrada();
+        printf(">> ERRO: Quantidade invalida.\n");
+        return;
+    }
+    descartarEntrada();
+
+    int64_t noLivro = produto->dados.estoque; // produto fora do livro: parte do cadastro
+    estoqueReconstruido(reconstrucao, codigo, &noLivro);
+    EventoLivro ajuste = novoEvento(EVENTO_AJUSTE);
+    adicionarCampo(&ajuste, "produto", codigo);
+    adicionarCampo(&ajuste, "delta", contado - noLivro);
+    adicionarCampo(&ajuste, "estoque", contado);
+    if (!gravarEventoNoLivro(ajuste)) {
+        printf(">> ERRO: Nao foi possivel registrar o ajuste no livro-caixa. Nada mudou.\n");
+        return;
+    }
+    produto->dados.estoque = contado;
+    salvarProdutos();
+    printf(">> Ajuste registrado: %s passou a %d (diferenca %+lld).\n",
+           produto->dados.nomeProduto, contado, (long long)(contado - noLivro));
+}
+
+// Relatorios > Conferir estoque: compara o cadastro com o estoque que o livro
+// diz que deveria existir, ou mostra o estoque numa data passada.
+static void conferirEstoquePeloLivro(void) {
+    if (usuarioLogado.permissao != ADMINISTRADOR) {
+        printf("\n>> ACESSO NEGADO: Apenas administradores podem conferir o estoque.\n");
+        pausarTela();
+        return;
+    }
+    static ReconstrucaoEstoque reconstrucao; // ~6 KB: fora da pilha
+    char data[32];
+    limparTela();
+    exibirCabecalho("CONFERIR ESTOQUE PELO LIVRO-CAIXA");
+    printf("Estoque em qual data? (AAAA-MM-DD, Enter para agora): ");
+    if (!fgets(data, sizeof data, stdin)) data[0] = '\0';
+    if (strchr(data, '\n') == NULL && !feof(stdin)) descartarEntrada();
+    data[strcspn(data, "\r\n")] = '\0';
+    bool historico = data[0] != '\0';
+    int invalidas = 0;
+    if (!iniciarReconstrucao(&reconstrucao, data)) {
+        printf(">> ERRO: Data invalida.\n");
+        pausarTela();
+        return;
+    }
+    if (!reconstruirEstoquePeloLivro(&reconstrucao, &invalidas)) {
+        printf(">> ERRO: Livro-caixa nao encontrado.\n");
+        pausarTela();
+        return;
+    }
+
+    limparTela();
+    if (historico) {
+        exibirCabecalho("ESTOQUE NO FIM DO DIA (LIVRO-CAIXA)");
+        exibirLinha("Data: %s", reconstrucao.ate);
+        exibirSeparador();
+        exibirLinha("%-4s | %-50s | %14s", "COD", "PRODUTO", "ESTOQUE");
+        int mostrados = 0;
+        for (int i = 0; i < reconstrucao.quantidade; i++) {
+            const EstoqueNoLivro *item = &reconstrucao.produtos[i];
+            if (!item->ativo) continue;
+            exibirLinha("%-4d | %-50.50s | %14lld", item->codigoProduto,
+                        nomeDoProduto(item->codigoProduto), (long long)item->estoque);
+            mostrados++;
+        }
+        if (mostrados == 0) exibirLinha("Nenhum produto no livro ate essa data.");
+        exibirSeparador();
+        pausarTela();
+        return;
+    }
+
+    exibirCabecalho("CONFERIR ESTOQUE PELO LIVRO-CAIXA");
+    exibirLinha("%-4s | %-30s | %10s | %10s | %8s", "COD", "PRODUTO", "LIVRO", "CADASTRO", "DIFERENCA");
+    exibirSeparador();
+    int divergentes = 0;
+    for (NodeProduto *p = listaProdutos; p; p = p->proximo) {
+        int64_t noLivro;
+        if (!estoqueReconstruido(&reconstrucao, p->dados.codigo, &noLivro)) {
+            exibirLinha("%-4d | %-30.30s | %10s | %10d | %8s", p->dados.codigo,
+                        p->dados.nomeProduto, "-", p->dados.estoque, "fora");
+            divergentes++;
+            continue;
+        }
+        int64_t diferenca = p->dados.estoque - noLivro;
+        if (diferenca != 0) divergentes++;
+        exibirLinha("%-4d | %-30.30s | %10lld | %10d | %+8lld", p->dados.codigo,
+                    p->dados.nomeProduto, (long long)noLivro, p->dados.estoque, (long long)diferenca);
+    }
+    exibirSeparador();
+    if (divergentes == 0) exibirLinha("OK  Cadastro e livro-caixa conferem.");
+    else exibirLinha("ALERTA  %d produto(s) com diferenca entre cadastro e livro.", divergentes);
+    exibirSeparador();
+    if (invalidas > 0) printf("Aviso: %d linha(s) do livro nao puderam ser lidas.\n", invalidas);
+    if (reconstrucao.produtosDescartados) printf("Aviso: mais de %d produtos no livro; conferencia parcial.\n", RESUMO_MAX_PRODUTOS);
+
+    if (divergentes > 0) {
+        printf("\nCorrigir o cadastro com os valores do livro? (s/n): ");
+        char confirma = 'n';
+        if (scanf(" %c", &confirma) != 1) confirma = 'n';
+        descartarEntrada();
+        if (tolower(confirma) == 's') {
+            int corrigidos = 0;
+            for (NodeProduto *p = listaProdutos; p; p = p->proximo) {
+                int64_t noLivro;
+                if (estoqueReconstruido(&reconstrucao, p->dados.codigo, &noLivro)
+                    && noLivro != p->dados.estoque) {
+                    char logMsg[160];
+                    snprintf(logMsg, sizeof logMsg, "Estoque de '%.60s' corrigido pelo livro: %d -> %lld",
+                             p->dados.nomeProduto, p->dados.estoque, (long long)noLivro);
+                    registrarLog(logMsg);
+                    p->dados.estoque = (int)noLivro;
+                    corrigidos++;
+                }
+            }
+            salvarProdutos();
+            printf(">> %d produto(s) corrigido(s) pelo livro.\n", corrigidos);
+        }
+    }
+    ajustarPorContagem(&reconstrucao);
+    pausarTela();
+}
+
 static void exibirVendasPorPeriodo(void) {
     static ResumoPeriodo resumo; // ~6 KB: fora da pilha
     char inicio[11], fim[11];
@@ -951,7 +1108,7 @@ void menuFechamentoCaixa(void) {
 
 void menuRelatorios(void) {
     int opcao = 0;
-    while(opcao != 7){
+    while(opcao != 8){
         limparTela();
         exibirCabecalho("RELATORIOS");
         exibirLinha("1  Vendas desta sessao");
@@ -960,7 +1117,8 @@ void menuRelatorios(void) {
         exibirLinha("4  Clientes cadastrados");
         exibirLinha("5  Logs do sistema");
         exibirLinha("6  Auditar livro-caixa");
-        exibirLinha("7  Voltar ao menu principal");
+        exibirLinha("7  Conferir estoque pelo livro");
+        exibirLinha("8  Voltar ao menu principal");
         exibirSeparador();
         printf("\n  Escolha uma opcao: ");
 
@@ -974,7 +1132,8 @@ void menuRelatorios(void) {
             case 4: limparTela(); exibirClientes(); pausarTela(); break; // Lista de clientes
             case 5: exibirLogs(); break; // Logs
             case 6: auditarLivroCaixa(); break; // Confere a corrente de hashes
-            case 7: break;
+            case 7: conferirEstoquePeloLivro(); break; // Replay do estoque
+            case 8: break;
             default: printf("Opcao invalida!\n"); pausarTela();
         }
     }

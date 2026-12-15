@@ -160,56 +160,56 @@ void menu_pagamento(Centavos valorAPagar, ItemVenda carrinho[], int numItens);
 void menu_novaVenda(void);
 
 // Funções de Cadastro (Create)
-void cadastrarUsuario();
-void cadastrarCliente();
-void cadastrarCategoria();
-void cadastrarProduto();
+void cadastrarUsuario(void);
+void cadastrarCliente(void);
+void cadastrarCategoria(void);
+void cadastrarProduto(void);
 
 // Funções de Exclusão (Delete)
-void excluirUsuario();
-void excluirCliente();
-void excluirCategoria();
-void excluirProduto();
+void excluirUsuario(void);
+void excluirCliente(void);
+void excluirCategoria(void);
+void excluirProduto(void);
 
 // Funções de Exibição (Read)
-void exibirUsuarios();
-void exibirClientes();
+void exibirUsuarios(void);
+void exibirClientes(void);
 void exibirCategorias(bool comPause);
-void exibirProdutos();
-void exibirRelatorioVendas();
-void exibirLogs();
+void exibirProdutos(void);
+void exibirRelatorioVendas(void);
+void exibirLogs(void);
 
 // Funções de Persistência (Salvar/Carregar)
-void salvarTudo();
-void carregarTudo();
-void salvarUsuarios();
-void carregarUsuarios();
-void salvarClientes();
-void carregarClientes();
-void salvarCategorias();
-void carregarCategorias();
-void salvarProdutos();
-void carregarProdutos();
+void salvarTudo(void);
+void carregarTudo(void);
+void salvarUsuarios(void);
+void carregarUsuarios(void);
+void salvarClientes(void);
+void carregarClientes(void);
+void salvarCategorias(void);
+void carregarCategorias(void);
+void salvarProdutos(void);
+void carregarProdutos(void);
 
 // Funções de Liberação de Memória
-void liberarListas();
-void liberarListaUsuarios();
-void liberarListaClientes();
-void liberarListaCategorias();
-void liberarListaProdutos();
+void liberarListas(void);
+void liberarListaUsuarios(void);
+void liberarListaClientes(void);
+void liberarListaCategorias(void);
+void liberarListaProdutos(void);
 
 // Funções Auxiliares e de Negócio
 void registrarLog(const char *mensagem);
-void verificarEstoqueMinimo();
-void retiradaCaixa();
-int obterProximoCodigoUsuario();
-int obterProximoCodigoCliente();
-int obterProximoCodigoCategoria();
-int obterProximoCodigoProduto();
+void verificarEstoqueMinimo(void);
+void retiradaCaixa(void);
+int obterProximoCodigoUsuario(void);
+int obterProximoCodigoCliente(void);
+int obterProximoCodigoCategoria(void);
+int obterProximoCodigoProduto(void);
 const char* obterNomeCategoria(int codCategoria);
 
 // Funções de Login
-bool fazerLogin();
+bool fazerLogin(void);
 
 // =============================================================================
 // FUNÇÃO MAIN
@@ -242,7 +242,7 @@ static const char *reais(Centavos valor) {
     return formatarCentavos(valor, buffer, TAMANHO_TEXTO_CENTAVOS);
 }
 
-int main() {
+int main(void) {
     if (!prepararPastaDados()) return 1;
     carregarTudo();     // Carrega todos os dados dos arquivos ao iniciar
 
@@ -289,7 +289,7 @@ int main() {
 // FUNÇÕES DE MENU E FLUXO PRINCIPAL
 // =============================================================================
 
-void menu_principal() {
+void menu_principal(void) {
     int opcao;
     bool sair = false;
 
@@ -337,7 +337,7 @@ void menu_principal() {
     } while (!sair); // Enquanto sair for true
 }
 
-void exibirMenuPrincipal() {
+void exibirMenuPrincipal(void) {
     limparTela();
     exibirCabecalho("MENU PRINCIPAL");
     exibirLinha("Usuario: %s", usuarioLogado.nome);
@@ -357,7 +357,7 @@ void exibirMenuPrincipal() {
     printf("\n  Escolha uma opcao: ");
 }
 
-void menuGerenciamento() {
+void menuGerenciamento(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se o usuario e Administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem acessar o menu de gerenciamento.\n");
         pausarTela();
@@ -396,7 +396,7 @@ void menuGerenciamento() {
     }
 }
 
-void menuVendas() {
+void menuVendas(void) {
     int opcao;
     while (true) {
         limparTela();
@@ -428,7 +428,7 @@ void menuVendas() {
     }
 }
 
-void menu_novaVenda() {
+void menu_novaVenda(void) {
     ItemVenda carrinho[MAX_ITENS_CARRINHO]; // Cria struct para o carrinho de compras
     int numItens = 0;
     Centavos totalVenda = 0;
@@ -518,7 +518,7 @@ void menu_novaVenda() {
     }
 }
 
-void menuAberturaCaixa() {
+void menuAberturaCaixa(void) {
     limparTela();
     exibirCabecalho("ABERTURA DE CAIXA");
     Centavos valorAbertura;
@@ -539,7 +539,7 @@ void menuAberturaCaixa() {
     printf("\n>> Caixa aberto com sucesso com R$ %s!\n", reais(vAbre));
 }
 
-void menuFechamentoCaixa() {
+void menuFechamentoCaixa(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Se nao for administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem fechar o caixa.\n");
         return;
@@ -601,7 +601,7 @@ void menuFechamentoCaixa() {
     }
 }
 
-void menuRelatorios() {
+void menuRelatorios(void) {
     int opcao = 0;
     while(opcao != 5){
         limparTela();
@@ -632,7 +632,7 @@ void menuRelatorios() {
 // FUNÇÕES DE CADASTRO (CREATE)
 // =============================================================================
 
-void cadastrarCliente() {
+void cadastrarCliente(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se e Administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem cadastrar clientes.\n");
         return;
@@ -680,7 +680,7 @@ void cadastrarCliente() {
     salvarClientes(); // Salva a alteração no arquivo
 }
 
-void cadastrarProduto() {
+void cadastrarProduto(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se e Administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem cadastrar produtos.\n");
         return;
@@ -737,7 +737,7 @@ void cadastrarProduto() {
     salvarProdutos();
 }
 
-void cadastrarCategoria() {
+void cadastrarCategoria(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se o usuario e Administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem cadastrar categorias.\n");
         return;
@@ -760,7 +760,7 @@ void cadastrarCategoria() {
     salvarCategorias();
 }
 
-void cadastrarUsuario() {
+void cadastrarUsuario(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se o usuario e Administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem cadastrar usuarios.\n");
         return;
@@ -810,7 +810,7 @@ void cadastrarUsuario() {
 // FUNÇÕES DE EXCLUSÃO (DELETE)
 // =============================================================================
 
-void excluirCliente() {
+void excluirCliente(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se o usuario e Administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem excluir clientes.\n");
         return;
@@ -861,7 +861,7 @@ void excluirCliente() {
     }
 }
 
-void excluirProduto() {
+void excluirProduto(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se o usuario e Administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem excluir produtos.\n");
         return;
@@ -912,7 +912,7 @@ void excluirProduto() {
     }
 }
 
-void excluirCategoria() {
+void excluirCategoria(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se o usuario e Administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem excluir categorias.\n");
         return;
@@ -972,7 +972,7 @@ void excluirCategoria() {
     }
 }
 
-void excluirUsuario() {
+void excluirUsuario(void) {
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se o usuario e Administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem excluir usuarios.\n");
         return;
@@ -1162,7 +1162,7 @@ void menu_pagamento(Centavos valorAPagar, ItemVenda carrinho[], int numItens) {
 // FUNÇÕES DE EXIBIÇÃO (READ)
 // =============================================================================
 
-void exibirProdutos() {
+void exibirProdutos(void) {
     exibirSeparador();
     exibirLinha("%-4s | %-24s | %-16s | %9s | %7s", "COD", "PRODUTO", "CATEGORIA", "PRECO R$", "ESTOQUE");
     exibirSeparador();
@@ -1191,7 +1191,7 @@ void exibirCategorias(bool comPause) {
     exibirSeparador();
 }
 
-void exibirClientes() {
+void exibirClientes(void) {
     limparTela();
     exibirCabecalho("CLIENTES CADASTRADOS");
     exibirLinha("%-4s | %-29s | %-14s | %-17s", "COD", "NOME", "CPF", "CELULAR");
@@ -1204,7 +1204,7 @@ void exibirClientes() {
     exibirSeparador();
 }
 
-void exibirUsuarios() {
+void exibirUsuarios(void) {
     limparTela();
     exibirCabecalho("USUARIOS CADASTRADOS");
     exibirLinha("%-4s | %-29s | %-17s | %-13s", "COD", "NOME", "LOGIN", "PERMISSAO");
@@ -1222,21 +1222,21 @@ void exibirUsuarios() {
 // FUNÇÕES DE PERSISTÊNCIA (SALVAR/CARREGAR)
 // =============================================================================
 
-void carregarTudo() { // Chama todas as funcoes de carregar
+void carregarTudo(void) { // Chama todas as funcoes de carregar
     carregarUsuarios();
     carregarClientes();
     carregarCategorias();
     carregarProdutos();
 }
 
-void salvarTudo() { // Chama todas as funcoes de salvar
+void salvarTudo(void) { // Chama todas as funcoes de salvar
     salvarUsuarios();
     salvarClientes();
     salvarCategorias();
     salvarProdutos();
 }
 
-void salvarUsuarios() {
+void salvarUsuarios(void) {
     FILE *f = fopen(ARQUIVO_USUARIOS, "wb"); // Cria um arquivo binario para escrita
     if (!f) { // Verifica se o arquivo foi aberto corretamente
         perror("Erro ao abrir arquivo de usuarios para escrita!");
@@ -1252,7 +1252,7 @@ void salvarUsuarios() {
     fclose(f);
 }
 
-void carregarUsuarios() {
+void carregarUsuarios(void) {
     FILE *f = fopen(ARQUIVO_USUARIOS, "rb"); // Cria um arquivo binario para leitura
     if (!f) {
         // Arquivo nao existe ou nao pode ser aberto
@@ -1277,7 +1277,7 @@ void carregarUsuarios() {
     fclose(f);
 }
 
-void salvarClientes() {
+void salvarClientes(void) {
     FILE *f = fopen(ARQUIVO_CLIENTES, "wb"); // Cria um arquivo binario para escrita
     if (!f) {
         // A funcao perror exibe a mensagem de erro do sistema junto com a string passada
@@ -1293,7 +1293,7 @@ void salvarClientes() {
     fclose(f);
 }
 
-void carregarClientes() {
+void carregarClientes(void) {
     FILE *f = fopen(ARQUIVO_CLIENTES, "rb");
     if (!f) {
         // Arquivo nao existe ou nao pode ser aberto
@@ -1314,7 +1314,7 @@ void carregarClientes() {
     fclose(f);
 }
 
-void salvarCategorias() {
+void salvarCategorias(void) {
     FILE *f = fopen(ARQUIVO_CATEGORIAS, "wb"); // Cria um arquivo binario para escrita
     if (!f) {
         // Se o arquivo nao puder ser aberto, exibe a mensagem de erro
@@ -1330,7 +1330,7 @@ void salvarCategorias() {
     fclose(f);
 }
 
-void carregarCategorias() {
+void carregarCategorias(void) {
     FILE *f = fopen(ARQUIVO_CATEGORIAS, "rb"); // Cria um arquivo binario para leitura
     if (!f) {
         // Se o arquivo nao puder ser aberto, exibe a mensagem de erro
@@ -1354,7 +1354,7 @@ void carregarCategorias() {
     fclose(f);
 }
 
-void salvarProdutos() {
+void salvarProdutos(void) {
     FILE *f = fopen(ARQUIVO_PRODUTOS, "wb"); // Cria um arquivo binario para escrita
     if (!f) { // Se o arquivo nao puder ser aberto, exibe a mensagem de erro
         perror("Erro ao abrir arquivo de produtos para escrita");
@@ -1404,7 +1404,7 @@ static Produto converterProdutoLegado(const ProdutoLegado *antigo) {
     return produto;
 }
 
-void carregarProdutos() {
+void carregarProdutos(void) {
     FILE *f = fopen(ARQUIVO_PRODUTOS, "rb"); // Cria um arquivo binario para leitura
     if (!f) {
         perror("Erro ao abrir arquivo de produtos para leitura");
@@ -1447,14 +1447,14 @@ void carregarProdutos() {
 // FUNÇÕES DE LIBERAÇÃO DE MEMÓRIA
 // =============================================================================
 
-void liberarListas() { // Funcao para liberar todas as listas
+void liberarListas(void) { // Funcao para liberar todas as listas
     liberarListaUsuarios();
     liberarListaClientes();
     liberarListaCategorias();
     liberarListaProdutos();
 }
 
-void liberarListaUsuarios() {
+void liberarListaUsuarios(void) {
     NodeUsuario *atual = listaUsuarios; // Cria um ponteiro auxiliar para percorrer a lista de usuarios
     while (atual != NULL) { // Enquanto nao chegar no fim
         NodeUsuario *temp = atual; // Temporario recebe atual
@@ -1464,7 +1464,7 @@ void liberarListaUsuarios() {
     listaUsuarios = NULL; // A lista de usuarios agora aponta para NULL
 }
 
-void liberarListaClientes() {
+void liberarListaClientes(void) {
     NodeCliente *atual = listaClientes; // Cria um ponteiro auxiliar para percorrer a lista de clientes
     while (atual != NULL) {
         NodeCliente *temp = atual; // Temporario recebe atual
@@ -1474,7 +1474,7 @@ void liberarListaClientes() {
     listaClientes = NULL; // A lista agora aponta para NULL
 }
 
-void liberarListaCategorias() {
+void liberarListaCategorias(void) {
     NodeCategoria *atual = listaCategorias; // Cria um ponteiro auxiliar para percorrer a lista de categorias
     while (atual != NULL) {
         NodeCategoria *temp = atual; // Temporario recebe atual
@@ -1484,7 +1484,7 @@ void liberarListaCategorias() {
     listaCategorias = NULL; // A lista de categorias agora aponta para NULL
 }
 
-void liberarListaProdutos() {
+void liberarListaProdutos(void) {
     NodeProduto *atual = listaProdutos; // Cria um ponteiro auxiliar para percorrer a lista de produtos
     while (atual != NULL) {
         NodeProduto *temp = atual; // Temporario recebe atual
@@ -1509,7 +1509,7 @@ const char* obterNomeCategoria(int codCategoria) { // FUncao para obter o nome d
     return NULL; // Se nao encontrar, retorna NULL
 }
 
-int obterProximoCodigoUsuario() { // Funcao para obter o proximo codigo de usuario
+int obterProximoCodigoUsuario(void) { // Funcao para obter o proximo codigo de usuario
     if (listaUsuarios == NULL) return 1; // Se a lista de usuarios estiver vazia, o proximo codigo sera 1
     int maxCod = 0;
     for(NodeUsuario* aux = listaUsuarios; aux; aux = aux->proximo) { // Cria um ponteiro auxiliar para percorrer a lista de usuarios
@@ -1518,7 +1518,7 @@ int obterProximoCodigoUsuario() { // Funcao para obter o proximo codigo de usuar
     return maxCod + 1; // Retorna o valor do maximo encontrado + 1, que sera o proximo codigo disponivel
 }
 
-int obterProximoCodigoCliente() { // Funcao para obter o proximo codigo de cliente
+int obterProximoCodigoCliente(void) { // Funcao para obter o proximo codigo de cliente
     if (listaClientes == NULL) return 1; // Se a lista de clientes estiver vazia, o proximo codigo sera 1
     int maxCod = 0;
     for(NodeCliente* aux = listaClientes; aux; aux = aux->proximo) { // Cria um ponteiro auxiliar para percorrer a lista de clientes
@@ -1527,7 +1527,7 @@ int obterProximoCodigoCliente() { // Funcao para obter o proximo codigo de clien
     return maxCod + 1; // Retorna o valor do maximo encontrado + 1, que sera o proximo codigo disponivel
 }
 
-int obterProximoCodigoCategoria() { // Funcao para obter o proximo codigo de categoria
+int obterProximoCodigoCategoria(void) { // Funcao para obter o proximo codigo de categoria
     if (listaCategorias == NULL) return 1; // Se a lista de categorias estiver vazia, o proximo codigo sera 1
     int maxCod = 0;
     for(NodeCategoria* aux = listaCategorias; aux; aux = aux->proximo) { // Cria um ponteiro auxiliar para percorrer a lista de categorias
@@ -1536,7 +1536,7 @@ int obterProximoCodigoCategoria() { // Funcao para obter o proximo codigo de cat
     return maxCod + 1; // Retona o valor do maximo encontrado + 1, que sera o proximo codigo disponivel
 }
 
-int obterProximoCodigoProduto() {
+int obterProximoCodigoProduto(void) {
     if (listaProdutos == NULL) return 1; // Verifica se a lista de produtos esta vazia, se sim, o proximo codigo sera 1
     int maxCod = 0;
     for(NodeProduto* aux = listaProdutos; aux; aux = aux->proximo) { // Cria um ponteiro auxiliar para percorrer a lista de produtos
@@ -1563,7 +1563,7 @@ void registrarLog(const char *mensagem) { // Funcao de registro de logs, paramet
     fclose(logFile);
 }
 
-void retiradaCaixa() { // Funcao Sangria
+void retiradaCaixa(void) { // Funcao Sangria
     if (usuarioLogado.permissao != ADMINISTRADOR) { // Verifica se o usuario logado e um administrador
         printf("\n>> ACESSO NEGADO: Apenas administradores podem realizar retiradas de caixa.\n");
         return;
@@ -1602,7 +1602,7 @@ void retiradaCaixa() { // Funcao Sangria
     printf("Novo saldo do caixa: R$ %s\n", reais(totalCaixa));
 }
 
-void verificarEstoqueMinimo() {
+void verificarEstoqueMinimo(void) {
     bool alerta = false;
     for(NodeProduto* aux = listaProdutos; aux; aux = aux->proximo){ // Cria um ponteiro auxiliar para percorrer a lista de produtos
         if(aux->dados.estoque <= aux->dados.estoqueMinimo){ // Se o estoque do produto for menor ou igual ao estoque minimo
@@ -1625,7 +1625,7 @@ void verificarEstoqueMinimo() {
     }
 }
 
-void exibirRelatorioVendas() {
+void exibirRelatorioVendas(void) {
     limparTela();
     exibirCabecalho("VENDAS DESTA SESSAO");
     exibirLinha("Quantidade de vendas: %d", proximoNumeroVenda - 1);
@@ -1639,7 +1639,7 @@ void exibirRelatorioVendas() {
     pausarTela();
 }
 
-void exibirLogs() {
+void exibirLogs(void) {
     limparTela();
     exibirCabecalho("LOGS DO SISTEMA");
     FILE *arquivo = fopen(ARQUIVO_LOG, "r");
@@ -1661,7 +1661,7 @@ void exibirLogs() {
 // FUNÇÕES DE LOGIN
 // =============================================================================
 
-bool fazerLogin() {
+bool fazerLogin(void) {
     char login[50];
     char senha[50];
     bool logado = false;

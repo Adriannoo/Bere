@@ -11,7 +11,7 @@ option(BERE_SANITIZE "Compilar com AddressSanitizer e UndefinedBehaviorSanitizer
 # Opcoes comuns a todos os alvos
 add_library(bere_opcoes INTERFACE)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(bere_opcoes INTERFACE -Wall -Wextra -Wpedantic)
+    target_compile_options(bere_opcoes INTERFACE -Wall -Wextra -Wpedantic -Wstrict-prototypes)
     if(BERE_WERROR)
         target_compile_options(bere_opcoes INTERFACE -Werror)
     endif()

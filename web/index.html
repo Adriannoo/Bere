@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mercado Dona Bere · PDV em C no navegador</title>
+<meta name="description" content="Sistema de caixa em C, compilado para WebAssembly: vendas, livro-caixa com hash encadeado, auditoria e estoque reconstruído pelo livro.">
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Mercado Dona Bere <span>· PDV em C</span></h1>
+    <p>O mesmo programa de terminal escrito em C11, compilado para WebAssembly. Vendas em centavos, livro-caixa gravado antes do estoque, hash SHA-256 encadeado e auditoria.</p>
+  </header>
+
+  <div id="terminal" aria-label="Terminal do sistema"></div>
+
+  <aside>
+    <section>
+      <h2>Experimente</h2>
+      <ol>
+        <li>Defina a senha do <code>admin</code> e entre.</li>
+        <li>Cadastre um produto, abra o caixa e faça uma venda.</li>
+        <li>Feche o caixa e anote o <b>código de conferência</b>.</li>
+        <li>Relatórios → <b>Auditar livro-caixa</b> com o código.</li>
+        <li>Relatórios → <b>Conferir estoque pelo livro</b>.</li>
+      </ol>
+    </section>
+    <section>
+      <h2>Livro-caixa</h2>
+      <button id="baixar" type="button">Baixar livro.csv</button>
+      <p class="nota">Cada linha termina em <code>h=</code>: o SHA-256 da linha encadeado à anterior. Confira com qualquer ferramenta.</p>
+    </section>
+    <section>
+      <h2>Sobre</h2>
+      <p class="nota sobre">Os dados ficam só na memória desta aba e somem ao recarregar. Código, testes e decisões no <a href="https://github.com/Adriannoo/Bere">GitHub</a>.</p>
+    </section>
+  </aside>
+</main>
+
+<script type="module" src="app.mjs"></script>
+</body>
+</html>

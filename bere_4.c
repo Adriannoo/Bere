@@ -7,6 +7,7 @@
 #include "regras.h"
 #include "livro.h"
 #include <stdbool.h>
+#include <errno.h>
 #include <string.h>
 #include <ctype.h>
 
@@ -728,6 +729,9 @@ static void exibirVendasPorPeriodo(void) {
 }
 
 int main(void) {
+#ifdef __EMSCRIPTEN__
+    setvbuf(stdout, NULL, _IONBF, 0); // no navegador, mostra o prompt antes de esperar a digitacao
+#endif
     if (!prepararPastaDados()) return 1;
     carregarTudo();     // Carrega todos os dados dos arquivos ao iniciar
     if (!prepararLivro()) return 1; // Sem livro-caixa nao ha como registrar vendas
@@ -1810,7 +1814,7 @@ void carregarUsuarios(void) {
     if (!f) {
         // Arquivo nao existe ou nao pode ser aberto
         // A funcao perror exibe a mensagem de erro do sistema junto com a string passada
-        perror("Erro ao abrir arquivo de usuarios!");
+        if (errno != ENOENT) perror("Erro ao abrir arquivo de usuarios!"); // Na primeira execucao o arquivo ainda nao existe
         return;
     }
     liberarListaUsuarios(); // Libera qualquer dado existente antes de carregar
@@ -1887,7 +1891,7 @@ void carregarCategorias(void) {
     FILE *f = fopen(ARQUIVO_CATEGORIAS, "rb"); // Cria um arquivo binario para leitura
     if (!f) {
         // Se o arquivo nao puder ser aberto, exibe a mensagem de erro
-        perror("Erro ao abrir arquivo de categorias para leitura");
+        if (errno != ENOENT) perror("Erro ao abrir arquivo de categorias para leitura"); // Na primeira execucao o arquivo ainda nao existe
         return;
     }
 
@@ -1960,7 +1964,7 @@ static Produto converterProdutoLegado(const ProdutoLegado *antigo) {
 void carregarProdutos(void) {
     FILE *f = fopen(ARQUIVO_PRODUTOS, "rb"); // Cria um arquivo binario para leitura
     if (!f) {
-        perror("Erro ao abrir arquivo de produtos para leitura");
+        if (errno != ENOENT) perror("Erro ao abrir arquivo de produtos para leitura"); // Na primeira execucao o arquivo ainda nao existe
         return;
     }
     liberarListaProdutos(); // Libera qualquer dado existente antes de carregar

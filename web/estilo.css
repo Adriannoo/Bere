@@ -1,0 +1,21 @@
+/* Pagina da versao web do Bere */
+:root { --fundo:#0f1115; --painel:#161a21; --borda:#262c36; --texto:#d7dce4; --apagado:#8a93a2; --destaque:#5fd3d3; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--fundo); color:var(--texto); font:15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width:1060px; margin:0 auto; padding:32px 20px 48px; display:grid; gap:24px; grid-template-columns:1fr 280px; }
+header { grid-column:1 / -1; }
+h1 { margin:0 0 4px; font-size:22px; font-weight:600; }
+h1 span { color:var(--destaque); }
+header p { margin:0; color:var(--apagado); max-width:70ch; }
+#terminal { background:#000; border:1px solid var(--borda); border-radius:10px; padding:10px; min-height:520px; }
+aside { display:grid; gap:16px; align-content:start; }
+section { background:var(--painel); border:1px solid var(--borda); border-radius:10px; padding:14px 16px; }
+h2 { margin:0 0 8px; font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--apagado); }
+ol { margin:0; padding-left:18px; } li { margin:4px 0; }
+code { font:13px ui-monospace, Consolas, monospace; color:var(--destaque); }
+button { width:100%; padding:9px 12px; border-radius:8px; border:1px solid var(--borda); background:#1d232c; color:var(--texto); font:inherit; cursor:pointer; }
+button:hover { border-color:var(--destaque); }
+.nota { font-size:13px; color:var(--apagado); margin:8px 0 0; }
+a { color:var(--destaque); }
+@media (max-width: 860px) { main { grid-template-columns:1fr; } }
+.sobre { margin:0; }

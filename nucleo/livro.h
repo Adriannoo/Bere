@@ -5,17 +5,25 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "dinheiro.h"
+#include "sha256.h"
 
 // Livro-caixa: registro de eventos so de acrescimo (append-only), em texto.
-// Cada linha e um evento:
+// Cada linha e um evento, terminado pelo hash que o liga a linha anterior:
 //
-//   seq;data_hora;operador;TIPO;chave=valor;chave=valor...
-//   2;2026-12-15T08:17:40;maria;VENDA;dinheiro=4980;cartao=0;total=4980;itens=1
+//   seq;data_hora;operador;TIPO;chave=valor...;h=<sha-256 em hex>
+//   2;2026-12-15T08:17:40;maria;VENDA;dinheiro=4980;cartao=0;total=4980;itens=1;h=41be...
 //
-// Este modulo so formata, le e resume linhas; quem grava o arquivo e o bere_4.c.
+//   h[n] = SHA-256( conteudo[n] + ";" + h[n-1] ),  com h[0] = 64 zeros
+//
+// "conteudo" e a linha sem o ";h=...". Alterar, apagar ou inserir uma linha no meio
+// quebra a corrente a partir dali. Este modulo so formata, le, encadeia e audita
+// linhas; quem grava o arquivo e o bere_4.c.
 // A primeira linha do arquivo e o cabecalho LIVRO_CABECALHO.
 
-#define LIVRO_CABECALHO "#BERE-LIVRO;v1"
+#define LIVRO_CABECALHO "#BERE-LIVRO;v2"
+#define LIVRO_CABECALHO_V1 "#BERE-LIVRO;v1"   // etapa 1: sem hash, convertido ao abrir
+#define LIVRO_HASH_INICIAL "0000000000000000000000000000000000000000000000000000000000000000"
+#define LIVRO_TAM_ANCORA 9    // codigo de conferencia: 8 primeiros caracteres do hash + '\0'
 #define LIVRO_MAX_CAMPOS 8
 #define LIVRO_TAM_CHAVE 16
 #define LIVRO_TAM_OPERADOR 50
@@ -46,6 +54,7 @@ typedef struct {
     TipoEvento tipo;
     int quantidadeCampos;
     CampoLivro campos[LIVRO_MAX_CAMPOS];
+    char hash[SHA256_TAMANHO_HEX]; // vazio em linhas sem hash (formato v1)
 } EventoLivro;
 
 // Monta um evento vazio do tipo informado (seq, data e operador sao preenchidos depois).
@@ -66,11 +75,62 @@ bool textoSeguroParaLivro(const char *texto);
 // "AAAA-MM-DD" com mes e dia validos (sem conferir anos bissextos).
 bool validarDataISO(const char *data);
 
-// Escreve a linha sem '\n'. Retorna false se o evento for invalido ou nao couber.
+// Escreve so o conteudo da linha (sem hash e sem '\n').
+// Retorna false se o evento for invalido ou nao couber.
 bool formatarLinhaLivro(const EventoLivro *evento, char *linha, size_t tamanho);
 
-// Le uma linha (com ou sem '\n' no fim). Retorna false se estiver malformada.
+// Escreve a linha completa (conteudo + ";h=" + hash), encadeada ao hash anterior,
+// e guarda o hash calculado em evento->hash.
+bool formatarLinhaComHash(EventoLivro *evento, const char *hashAnterior, char *linha, size_t tamanho);
+
+// hash = SHA-256(conteudo + ";" + hashAnterior), em hexadecimal.
+void calcularHashLinha(const char *conteudo, size_t tamanhoConteudo, const char *hashAnterior,
+                       char hash[SHA256_TAMANHO_HEX]);
+
+// Le uma linha (com ou sem '\n' no fim), com ou sem o campo final h=.
+// Retorna false se estiver malformada.
 bool lerLinhaLivro(const char *linha, EventoLivro *evento);
+
+// ---- Auditoria da corrente de hashes ----
+
+typedef enum {
+    AUDITORIA_OK,
+    AUDITORIA_LINHA_MALFORMADA,
+    AUDITORIA_SEM_HASH,
+    AUDITORIA_SEQ_FORA_DE_ORDEM,   // seq nao e maior que o da linha anterior
+    AUDITORIA_HASH_NAO_CONFERE     // conteudo alterado ou linha anterior removida/inserida
+} ProblemaAuditoria;
+
+typedef struct {
+    // Corrente
+    char hashAnterior[SHA256_TAMANHO_HEX];
+    int64_t ultimoSeq;
+    int linhasConferidas;
+    // Primeiro problema encontrado (a auditoria para nele)
+    ProblemaAuditoria problema;
+    int linhaDoProblema;           // numero da linha no arquivo
+    int64_t seqDoProblema;
+    // Caixa recalculado a partir dos eventos
+    Centavos saldoRecalculado;
+    int fechamentos;
+    int fechamentosDivergentes;    // "esperado" gravado diferente do saldo recalculado
+    // Codigo de conferencia (ancora) informado pelo administrador
+    char ancora[LIVRO_TAM_ANCORA];
+    bool ancoraEncontrada;
+    int64_t seqDaAncora;
+} Auditoria;
+
+// ancora: codigo de 8 caracteres anotado num fechamento, ou NULL/"" para nao conferir.
+void iniciarAuditoria(Auditoria *auditoria, const char *ancora);
+
+// Confere a proxima linha de evento (sem o cabecalho). Retorna false no primeiro
+// problema; depois disso a auditoria nao aceita mais linhas.
+bool auditarLinha(Auditoria *auditoria, const char *linha, int numeroLinha);
+
+// Os 8 primeiros caracteres de um hash, usados como codigo de conferencia.
+void codigoDeConferencia(const char *hash, char codigo[LIVRO_TAM_ANCORA]);
+
+const char *descreverProblema(ProblemaAuditoria problema);
 
 // ---- Resumo de vendas por periodo ----
 

@@ -169,6 +169,16 @@ bool lerLinhaLivro(const char *linha, EventoLivro *evento) {
                 break;
             }
             default: {
+                if (fim - inicio >= 2 && inicio[0] == 'h' && inicio[1] == '=') {
+                    // Hash da corrente: so pode ser o ultimo campo, com 64 hex minusculos
+                    if (fim != fimLinha || fim - inicio != 2 + 64) return false;
+                    for (const char *c = inicio + 2; c < fim; c++) {
+                        if (!isdigit((unsigned char)*c) && (*c < 'a' || *c > 'f')) return false;
+                    }
+                    memcpy(evento->hash, inicio + 2, 64);
+                    evento->hash[64] = '\0';
+                    break;
+                }
                 const char *igual = memchr(inicio, '=', (size_t)(fim - inicio));
                 if (igual == NULL) return false;
                 char chave[LIVRO_TAM_CHAVE];
@@ -182,6 +192,131 @@ bool lerLinhaLivro(const char *linha, EventoLivro *evento) {
         inicio = fim + 1;
     }
     return indice >= 4; // seq, data, operador e tipo sao obrigatorios
+}
+
+// ---- Corrente de hashes ----
+
+void calcularHashLinha(const char *conteudo, size_t tamanhoConteudo, const char *hashAnterior,
+                       char hash[SHA256_TAMANHO_HEX]) {
+    uint8_t resumo[SHA256_TAMANHO];
+    Sha256 contexto;
+    sha256Iniciar(&contexto);
+    sha256Atualizar(&contexto, conteudo, tamanhoConteudo);
+    sha256Atualizar(&contexto, ";", 1);
+    sha256Atualizar(&contexto, hashAnterior, 64);
+    sha256Finalizar(&contexto, resumo);
+
+    static const char digitos[] = "0123456789abcdef";
+    for (int i = 0; i < SHA256_TAMANHO; i++) {
+        hash[2 * i] = digitos[resumo[i] >> 4];
+        hash[2 * i + 1] = digitos[resumo[i] & 0x0f];
+    }
+    hash[64] = '\0';
+}
+
+bool formatarLinhaComHash(EventoLivro *evento, const char *hashAnterior, char *linha, size_t tamanho) {
+    if (!formatarLinhaLivro(evento, linha, tamanho)) return false;
+    size_t usado = strlen(linha);
+    if (usado + 3 + 64 + 1 > tamanho) return false; // ";h=" + hash + '\0'
+    calcularHashLinha(linha, usado, hashAnterior, evento->hash);
+    memcpy(linha + usado, ";h=", 3);
+    memcpy(linha + usado + 3, evento->hash, 65);
+    return true;
+}
+
+void codigoDeConferencia(const char *hash, char codigo[LIVRO_TAM_ANCORA]) {
+    memcpy(codigo, hash, LIVRO_TAM_ANCORA - 1);
+    codigo[LIVRO_TAM_ANCORA - 1] = '\0';
+}
+
+const char *descreverProblema(ProblemaAuditoria problema) {
+    switch (problema) {
+        case AUDITORIA_OK: return "nenhum";
+        case AUDITORIA_LINHA_MALFORMADA: return "linha malformada";
+        case AUDITORIA_SEM_HASH: return "linha sem hash";
+        case AUDITORIA_SEQ_FORA_DE_ORDEM: return "sequencia fora de ordem";
+        case AUDITORIA_HASH_NAO_CONFERE: return "hash nao confere (linha alterada, removida ou inserida)";
+    }
+    return "desconhecido";
+}
+
+void iniciarAuditoria(Auditoria *auditoria, const char *ancora) {
+    memset(auditoria, 0, sizeof *auditoria);
+    memcpy(auditoria->hashAnterior, LIVRO_HASH_INICIAL, sizeof auditoria->hashAnterior);
+    if (ancora != NULL) {
+        size_t n = strlen(ancora);
+        if (n > LIVRO_TAM_ANCORA - 1) n = LIVRO_TAM_ANCORA - 1;
+        for (size_t i = 0; i < n; i++) auditoria->ancora[i] = (char)tolower((unsigned char)ancora[i]);
+        auditoria->ancora[n] = '\0';
+    }
+}
+
+static bool registrarProblema(Auditoria *auditoria, ProblemaAuditoria problema,
+                              int numeroLinha, int64_t seq) {
+    auditoria->problema = problema;
+    auditoria->linhaDoProblema = numeroLinha;
+    auditoria->seqDoProblema = seq;
+    return false;
+}
+
+// Refaz as contas do caixa com os eventos, como o sistema fez ao vivo
+static void recalcularCaixa(Auditoria *auditoria, const EventoLivro *evento) {
+    int64_t valor;
+    switch (evento->tipo) {
+        case EVENTO_ABERTURA:
+            if (obterCampo(evento, "valor", &valor)) auditoria->saldoRecalculado = valor;
+            break;
+        case EVENTO_VENDA:
+            if (obterCampo(evento, "dinheiro", &valor)) auditoria->saldoRecalculado += valor;
+            break;
+        case EVENTO_SANGRIA:
+            if (obterCampo(evento, "valor", &valor)) auditoria->saldoRecalculado -= valor;
+            break;
+        case EVENTO_FECHAMENTO:
+            auditoria->fechamentos++;
+            if (!obterCampo(evento, "esperado", &valor) || valor != auditoria->saldoRecalculado) {
+                auditoria->fechamentosDivergentes++;
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+bool auditarLinha(Auditoria *auditoria, const char *linha, int numeroLinha) {
+    if (auditoria->problema != AUDITORIA_OK) return false;
+
+    EventoLivro evento;
+    if (!lerLinhaLivro(linha, &evento)) {
+        return registrarProblema(auditoria, AUDITORIA_LINHA_MALFORMADA, numeroLinha, 0);
+    }
+    if (evento.hash[0] == '\0') {
+        return registrarProblema(auditoria, AUDITORIA_SEM_HASH, numeroLinha, evento.seq);
+    }
+    if (evento.seq <= auditoria->ultimoSeq) {
+        return registrarProblema(auditoria, AUDITORIA_SEQ_FORA_DE_ORDEM, numeroLinha, evento.seq);
+    }
+
+    // O conteudo e tudo antes do ";h=" final
+    size_t tamanhoLinha = strcspn(linha, "\r\n");
+    size_t tamanhoConteudo = tamanhoLinha - (3 + 64);
+    char hashCalculado[SHA256_TAMANHO_HEX];
+    calcularHashLinha(linha, tamanhoConteudo, auditoria->hashAnterior, hashCalculado);
+    if (strcmp(hashCalculado, evento.hash) != 0) {
+        return registrarProblema(auditoria, AUDITORIA_HASH_NAO_CONFERE, numeroLinha, evento.seq);
+    }
+
+    memcpy(auditoria->hashAnterior, evento.hash, sizeof auditoria->hashAnterior);
+    auditoria->ultimoSeq = evento.seq;
+    auditoria->linhasConferidas++;
+    recalcularCaixa(auditoria, &evento);
+
+    if (auditoria->ancora[0] != '\0' && evento.tipo == EVENTO_FECHAMENTO
+        && strncmp(evento.hash, auditoria->ancora, strlen(auditoria->ancora)) == 0) {
+        auditoria->ancoraEncontrada = true;
+        auditoria->seqDaAncora = evento.seq;
+    }
+    return true;
 }
 
 // ---- Resumo por periodo ----

@@ -205,20 +205,27 @@ int main() {
     if (!prepararPastaDados()) return 1;
     carregarTudo();     // Carrega todos os dados dos arquivos ao iniciar
 
-    // Criar um usuario administrador padrao se não houver nenhum
+    // Na primeira execucao (sem usuarios), o administrador inicial define a propria senha
     if (listaUsuarios == NULL) {
-        printf("\nSistema sem usuarios. Criando usuario administrador padrao...\n");
+        printf("\nSistema sem usuarios. Vamos criar o administrador inicial.\n");
+        char senhaInicial[50];
+        do {
+            printf("Defina a senha do administrador (minimo 6 caracteres): ");
+            if (!fgets(senhaInicial, sizeof senhaInicial, stdin)) return 1;
+            senhaInicial[strcspn(senhaInicial, "\n")] = 0; // Remove o \n do final
+        } while (strlen(senhaInicial) < 6);
+
         NodeUsuario *novo = malloc(sizeof(NodeUsuario));
         if (novo) { // Verifica se a alocação foi bem-sucedida
             novo->dados.codigo = 1;
             strcpy(novo->dados.nome, "Administrador Master");
             strcpy(novo->dados.login, "admin");
-            strcpy(novo->dados.senha, "admin123");
+            strcpy(novo->dados.senha, senhaInicial);
             novo->dados.permissao = ADMINISTRADOR; // Define como administrador
             novo->proximo = NULL; // Insere como primeiro usuario
             listaUsuarios = novo;
             salvarUsuarios();
-            printf("Usuario 'admin' com senha 'admin123' criado (Administrador).\n");
+            printf("Usuario 'admin' criado (Administrador).\n");
             aguardarSegundos(2);
         } else {
             printf("Erro ao alocar memoria para usuario padrao.\n");

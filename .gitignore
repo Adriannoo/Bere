@@ -50,3 +50,9 @@ modules.order
 Module.symvers
 Mkfile.old
 dkms.conf
+
+# Dados locais do sistema (contem credenciais e dados pessoais)
+dados/
+
+# Configuracoes de IDE
+.idea/

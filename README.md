@@ -81,12 +81,7 @@ gcc -std=c11 -Wall -Wextra -Wpedantic bere_4.c plataforma.c -o bere.exe -lm
 
 Mantenha a pasta `Bere` como diretório de trabalho: os caminhos dos dados são relativos a ela.
 
-No primeiro uso, o sistema cria a pasta `dados/` e o administrador inicial:
-
-```text
-Login: admin
-Senha: admin123
-```
+No primeiro uso, o sistema cria a pasta `dados/` e pede a senha do administrador inicial, cujo login é `admin`. A senha é definida por quem executa o programa e não fica registrada no código.
 
 A ausência inicial dos arquivos de cadastro ainda pode produzir mensagens de leitura no terminal; os arquivos são criados ao salvar os respectivos cadastros ou sair normalmente.
 
